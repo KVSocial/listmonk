@@ -48,6 +48,7 @@ var migList = []migFunc{
 	{"v6.2.1-kvs.1", migrations.V6_2_1_KVS_1},
 	{"v6.2.1-kvs.2", migrations.V6_2_1_KVS_2},
 	{"v6.2.1-kvs.3", migrations.V6_2_1_KVS_3},
+	{"v6.2.1-kvs.4", migrations.V6_2_1_KVS_4},
 }
 
 // upgrade upgrades the database to the current version by running SQL migration files
