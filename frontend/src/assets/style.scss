@@ -542,6 +542,47 @@ body.is-noscroll {
   gap: 8px;
 }
 
+/* Campaign form: "Exclude unengaged subscribers" option, indented under its switch. */
+.exclude-unengaged-options {
+  margin-top: 0.75rem;
+  padding-left: 3.25rem;
+
+  .exclude-unengaged-rule {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .b-numberinput.field {
+    flex: none;
+    margin-bottom: 0;
+
+    .button {
+      width: 2.25rem;
+      padding-left: 0;
+      padding-right: 0;
+    }
+
+    input {
+      width: 2.75rem;
+      padding-left: 0;
+      padding-right: 0;
+      text-align: center;
+    }
+  }
+
+  .help {
+    margin-top: 0.5rem;
+  }
+}
+
+@media screen and (max-width: 768px) {
+  .exclude-unengaged-options {
+    padding-left: 0;
+  }
+}
+
 
 /* Fix for input colours */
 .button {
