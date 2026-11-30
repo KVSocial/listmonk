@@ -155,22 +155,26 @@
                     :controls="false" name="daily_limit" placeholder="0" expanded />
                 </b-field>
 
-                <div class="mt-5" data-cy="exclude-unengaged">
-                  <b-field>
+                <div class="exclude-unengaged mt-5" data-cy="exclude-unengaged">
+                  <b-field class="mb-0">
                     <b-switch v-model="form.excludeUnengagedOn" :disabled="!canEdit || hasStarted"
                       name="exclude_unengaged_on">
                       <strong>{{ $t('campaigns.excludeUnengaged') }}</strong>
                     </b-switch>
                   </b-field>
-                  <b-field v-if="form.excludeUnengagedOn" :label="$t('campaigns.excludeUnengagedCount')"
-                    label-position="on-border" class="mt-4"
-                    :message="$t('campaigns.excludeUnengagedHelp', { num: excludeUnengagedN })">
-                    <b-numberinput v-model="form.excludeUnengaged" :disabled="!canEdit || hasStarted" :min="1"
-                      :max="10" :step="1" controls-position="compact" name="exclude_unengaged" />
-                  </b-field>
+                  <div v-if="form.excludeUnengagedOn" class="exclude-unengaged-options">
+                    <div class="exclude-unengaged-rule">
+                      <span>{{ $t('campaigns.excludeUnengagedRule') }}</span>
+                      <b-numberinput v-model="form.excludeUnengaged" :disabled="!canEdit || hasStarted" :min="1"
+                        :max="10" :step="1" controls-position="compact" name="exclude_unengaged"
+                        :aria-label="$t('campaigns.excludeUnengagedRule')" />
+                      <span>{{ $tc('campaigns.excludeUnengagedRuleEnd', excludeUnengagedN) }}</span>
+                    </div>
+                    <p class="help">{{ $t('campaigns.excludeUnengagedHelp') }}</p>
+                  </div>
                 </div>
 
-                <div>
+                <div class="mt-4">
                   <p class="has-text-right">
                     <a href="#" @click.prevent="onShowHeaders" data-cy="btn-headers">
                       <b-icon icon="plus" />{{ $t('settings.smtp.setCustomHeaders') }}
