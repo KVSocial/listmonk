@@ -91,6 +91,7 @@ type Queries struct {
 	ClaimCampaignRecipient   *sqlx.Stmt `query:"claim-campaign-recipient"`
 	NextCampaignSubscribers  *sqlx.Stmt `query:"next-campaign-subscribers"`
 	GetRecipientEstimate     *sqlx.Stmt `query:"get-recipient-estimate"`
+	GetUnengagedEstimate     *sqlx.Stmt `query:"get-unengaged-estimate"`
 	GetOneCampaignSubscriber *sqlx.Stmt `query:"get-one-campaign-subscriber"`
 	UpdateCampaign           *sqlx.Stmt `query:"update-campaign"`
 	UpdateCampaignStatus     *sqlx.Stmt `query:"update-campaign-status"`

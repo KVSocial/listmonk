@@ -25,7 +25,7 @@ WITH tpl AS (
 camp AS (
     INSERT INTO campaigns (uuid, type, name, subject, from_email, body, altbody,
         content_type, send_at, headers, attribs, tags, messenger, template_id, to_send,
-        max_subscriber_id, archive, archive_slug, archive_template_id, archive_meta, body_source, daily_limit)
+        max_subscriber_id, archive, archive_slug, archive_template_id, archive_meta, body_source, daily_limit, exclude_unengaged)
         SELECT $1, $2, $3, $4, $5,
             -- body
             COALESCE(NULLIF($6, ''), (SELECT body FROM tpl), ''),
@@ -42,7 +42,9 @@ camp AS (
             -- body_source
             COALESCE($21, (SELECT body_source FROM tpl)),
             -- daily_limit
-            GREATEST(COALESCE($22::INT, 0), 0)
+            GREATEST(COALESCE($22::INT, 0), 0),
+            -- exclude_unengaged
+            LEAST(GREATEST(COALESCE($23::INT, 0), 0), 10)
         RETURNING id
 ),
 med AS (
@@ -105,6 +107,19 @@ SELECT COALESCE(SUM(m.sendable_count), 0) FROM mat_list_subscriber_stats m
     AND CASE WHEN $2::campaign_type = 'optin' THEN lists.optin = 'double' AND m.status = 'unconfirmed'
              WHEN lists.optin = 'double' THEN m.status = 'confirmed'
              ELSE m.status != 'unsubscribed' END;
+
+-- name: get-unengaged-estimate
+-- Counts the distinct sendable subscribers on lists $1 that a regular campaign
+-- excluding unengaged subscribers (last $2 campaigns) would skip right now.
+SELECT COUNT(*) FROM (
+    SELECT DISTINCT sl.subscriber_id FROM subscriber_lists sl
+    JOIN lists l ON l.id = sl.list_id
+    JOIN subscribers s ON s.id = sl.subscriber_id
+    WHERE sl.list_id = ANY($1::INT[])
+    AND ($3 OR sl.list_id = ANY($4::INT[]))
+    AND s.status != 'blocklisted'
+    AND CASE WHEN l.optin = 'double' THEN sl.status = 'confirmed' ELSE sl.status != 'unsubscribed' END
+) e WHERE kvs_subscriber_unengaged(e.subscriber_id, $2);
 
 -- name: get-campaign
 SELECT campaigns.*,
@@ -464,6 +479,7 @@ WITH camp AS (
         archive_meta=$18,
         body_source=$20,
         daily_limit=GREATEST(COALESCE($21::INT, 0), 0),
+        exclude_unengaged=LEAST(GREATEST(COALESCE($22::INT, 0), 0), 10),
         updated_at=NOW()
     WHERE id = $1 RETURNING id
 ),

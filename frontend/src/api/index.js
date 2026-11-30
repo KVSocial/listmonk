@@ -282,9 +282,9 @@ export const getBounces = async (params) => http.get(
 );
 
 // Campaigns.
-export const getRecipientEstimate = async (listIDs, type = 'regular') => http.get(
+export const getRecipientEstimate = async (listIDs, type = 'regular', excludeUnengaged = 0) => http.get(
   '/api/campaigns/estimate',
-  { params: { list_id: listIDs, type } },
+  { params: { list_id: listIDs, type, exclude_unengaged: excludeUnengaged || undefined } },
 );
 
 export const getCampaigns = async (params) => http.get('/api/campaigns', {

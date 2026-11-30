@@ -129,6 +129,10 @@ CREATE TABLE campaigns (
     daily_sent         INT NOT NULL DEFAULT 0,
     daily_window_start TIMESTAMP WITH TIME ZONE NULL,
 
+    -- Skip subscribers whose last N delivered campaigns have no open or click
+    -- from them (0 = off). Applies to regular campaigns only.
+    exclude_unengaged  INT NOT NULL DEFAULT 0,
+
     -- Publishing.
     archive             BOOLEAN NOT NULL DEFAULT false,
     archive_slug        TEXT NULL UNIQUE,
@@ -167,19 +171,6 @@ CREATE TABLE IF NOT EXISTS campaign_pending_recipients (
 );
 CREATE INDEX IF NOT EXISTS idx_campaign_pending_subscriber ON campaign_pending_recipients(subscriber_id);
 
--- Shared eligibility rules for the initial snapshot and the final delivery check.
-CREATE OR REPLACE VIEW campaign_eligible_subscribers AS
-    SELECT cl.campaign_id, sl.subscriber_id
-    FROM campaign_lists cl
-    JOIN campaigns c ON c.id = cl.campaign_id
-    JOIN lists l ON l.id = cl.list_id
-    JOIN subscriber_lists sl ON sl.list_id = l.id
-    JOIN subscribers s ON s.id = sl.subscriber_id
-    WHERE s.status != 'blocklisted' AND CASE
-        WHEN c.type = 'optin' THEN l.optin = 'double' AND sl.status = 'unconfirmed'
-        WHEN l.optin = 'double' THEN sl.status = 'confirmed'
-        ELSE sl.status != 'unsubscribed' END;
-
 DROP TABLE IF EXISTS campaign_views CASCADE;
 CREATE TABLE campaign_views (
     id               BIGSERIAL PRIMARY KEY,
@@ -192,6 +183,7 @@ CREATE TABLE campaign_views (
 DROP INDEX IF EXISTS idx_views_camp_id; CREATE INDEX idx_views_camp_id ON campaign_views(campaign_id);
 DROP INDEX IF EXISTS idx_views_subscriber_id; CREATE INDEX idx_views_subscriber_id ON campaign_views(subscriber_id);
 DROP INDEX IF EXISTS idx_views_date; CREATE INDEX idx_views_date ON campaign_views(created_at);
+DROP INDEX IF EXISTS idx_views_sub_date; CREATE INDEX idx_views_sub_date ON campaign_views(subscriber_id, created_at);
 
 -- media
 DROP TABLE IF EXISTS media CASCADE;
@@ -245,6 +237,7 @@ DROP INDEX IF EXISTS idx_clicks_camp_id; CREATE INDEX idx_clicks_camp_id ON link
 DROP INDEX IF EXISTS idx_clicks_link_id; CREATE INDEX idx_clicks_link_id ON link_clicks(link_id);
 DROP INDEX IF EXISTS idx_clicks_sub_id; CREATE INDEX idx_clicks_sub_id ON link_clicks(subscriber_id);
 DROP INDEX IF EXISTS idx_clicks_date; CREATE INDEX idx_clicks_date ON link_clicks(created_at);
+DROP INDEX IF EXISTS idx_clicks_sub_date; CREATE INDEX idx_clicks_sub_date ON link_clicks(subscriber_id, created_at);
 
 -- settings
 DROP TABLE IF EXISTS settings CASCADE;
@@ -364,6 +357,42 @@ CREATE TABLE campaign_delivery_events (
 DROP INDEX IF EXISTS idx_delivery_events_camp_type; CREATE INDEX idx_delivery_events_camp_type ON campaign_delivery_events(campaign_id, event_type);
 DROP INDEX IF EXISTS idx_delivery_events_sub_id; CREATE INDEX idx_delivery_events_sub_id ON campaign_delivery_events(subscriber_id);
 DROP INDEX IF EXISTS idx_delivery_events_date; CREATE INDEX idx_delivery_events_date ON campaign_delivery_events(occurred_at);
+
+-- True when the subscriber has received at least n campaigns more than 48 hours
+-- ago (so recipients have time to open them) and has no recorded open or click,
+-- on any campaign, since the oldest of those last n deliveries. Subscribers with
+-- fewer than n such deliveries are never unengaged.
+CREATE OR REPLACE FUNCTION kvs_subscriber_unengaged(sub_id INT, n INT) RETURNS BOOLEAN
+LANGUAGE sql STABLE AS $$
+    WITH recent AS (
+        SELECT campaign_id, MIN(occurred_at) AS delivered_at FROM campaign_delivery_events
+        WHERE subscriber_id = sub_id AND event_type = 'delivered' AND campaign_id IS NOT NULL
+            AND occurred_at < NOW() - INTERVAL '48 hours'
+        GROUP BY campaign_id
+        ORDER BY delivered_at DESC
+        LIMIT n
+    ),
+    win AS (SELECT COUNT(*) AS num, MIN(delivered_at) AS since FROM recent)
+    SELECT n > 0 AND win.num = n
+        AND NOT EXISTS (SELECT 1 FROM campaign_views v WHERE v.subscriber_id = sub_id AND v.created_at >= win.since)
+        AND NOT EXISTS (SELECT 1 FROM link_clicks k WHERE k.subscriber_id = sub_id AND k.created_at >= win.since)
+    FROM win;
+$$;
+
+-- Shared eligibility rules for the initial snapshot and the final delivery check.
+CREATE OR REPLACE VIEW campaign_eligible_subscribers AS
+    SELECT cl.campaign_id, sl.subscriber_id
+    FROM campaign_lists cl
+    JOIN campaigns c ON c.id = cl.campaign_id
+    JOIN lists l ON l.id = cl.list_id
+    JOIN subscriber_lists sl ON sl.list_id = l.id
+    JOIN subscribers s ON s.id = sl.subscriber_id
+    WHERE s.status != 'blocklisted' AND CASE
+        WHEN c.type = 'optin' THEN l.optin = 'double' AND sl.status = 'unconfirmed'
+        WHEN l.optin = 'double' THEN sl.status = 'confirmed'
+        ELSE sl.status != 'unsubscribed' END
+    AND NOT (c.type = 'regular' AND c.exclude_unengaged > 0
+        AND kvs_subscriber_unengaged(s.id, c.exclude_unengaged));
 
 -- roles
 DROP TABLE IF EXISTS roles CASCADE;

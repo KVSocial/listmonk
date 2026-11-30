@@ -88,6 +88,9 @@
                   data-cy="recipient-estimate">
                   <b-icon icon="account-multiple-outline" size="is-small" />
                   {{ $t('campaigns.recipientEstimate', { num: $utils.formatNumber(estRecipients) }) }}
+                  <template v-if="estExcluded > 0">
+                    &middot; {{ $t('campaigns.excludeUnengagedEstimate', { num: $utils.formatNumber(estExcluded) }) }}
+                  </template>
                 </p>
 
                 <div class="columns">
@@ -151,6 +154,21 @@
                   <b-numberinput v-model="form.dailyLimit" :disabled="!canEdit" :min="0" :step="1"
                     :controls="false" name="daily_limit" placeholder="0" expanded />
                 </b-field>
+
+                <div class="mt-5" data-cy="exclude-unengaged">
+                  <b-field>
+                    <b-switch v-model="form.excludeUnengagedOn" :disabled="!canEdit || hasStarted"
+                      name="exclude_unengaged_on">
+                      <strong>{{ $t('campaigns.excludeUnengaged') }}</strong>
+                    </b-switch>
+                  </b-field>
+                  <b-field v-if="form.excludeUnengagedOn" :label="$t('campaigns.excludeUnengagedCount')"
+                    label-position="on-border" class="mt-4"
+                    :message="$t('campaigns.excludeUnengagedHelp', { num: excludeUnengagedN })">
+                    <b-numberinput v-model="form.excludeUnengaged" :disabled="!canEdit || hasStarted" :min="1"
+                      :max="10" :step="1" controls-position="compact" name="exclude_unengaged" />
+                  </b-field>
+                </div>
 
                 <div>
                   <p class="has-text-right">
@@ -409,10 +427,13 @@ export default Vue.extend({
         archiveMeta: {},
         testEmails: [],
         dailyLimit: 0,
+        excludeUnengagedOn: false,
+        excludeUnengaged: 2,
       },
 
       // Approximate recipient count for the selected lists.
       estRecipients: null,
+      estExcluded: 0,
       estTimer: null,
     };
   },
@@ -540,6 +561,8 @@ export default Vue.extend({
           headersStr: JSON.stringify(data.headers, null, 4),
           archiveMetaStr: data.archiveMeta ? JSON.stringify(data.archiveMeta, null, 4) : '{}',
           attribsStr: data.attribs ? JSON.stringify(data.attribs, null, 4) : '{}',
+          excludeUnengagedOn: data.excludeUnengaged > 0,
+          excludeUnengaged: data.excludeUnengaged > 0 ? data.excludeUnengaged : 2,
 
           // The structure that is populated by editor input event.
           content: {
@@ -601,6 +624,7 @@ export default Vue.extend({
         attribs: this.form.attribs,
         media: this.form.media.map((m) => m.id),
         daily_limit: Number(this.form.dailyLimit) || 0,
+        exclude_unengaged: this.form.excludeUnengagedOn ? this.excludeUnengagedN : 0,
       };
 
       this.$api.createCampaign(data).then((d) => {
@@ -632,6 +656,7 @@ export default Vue.extend({
         archive_meta: this.form.archiveMeta,
         media: this.form.media.map((m) => m.id),
         daily_limit: Number(this.form.dailyLimit) || 0,
+        exclude_unengaged: this.form.excludeUnengagedOn ? this.excludeUnengagedN : 0,
       };
 
       let typMsg = 'globals.messages.updated';
@@ -755,7 +780,17 @@ export default Vue.extend({
     },
 
     estimateParams() {
-      return { ids: this.form.lists.map((l) => l.id), type: this.form.type || 'regular' };
+      return {
+        ids: this.form.lists.map((l) => l.id),
+        type: this.form.type || 'regular',
+        excludeUnengaged: this.form.excludeUnengagedOn ? this.excludeUnengagedN : 0,
+      };
+    },
+
+    // The number of recent campaigns the unengaged exclusion checks (1-10).
+    excludeUnengagedN() {
+      const n = Math.round(Number(this.form.excludeUnengaged)) || 2;
+      return Math.min(Math.max(n, 1), 10);
     },
 
     // Help text for the daily limit, with how many days sending will take.
@@ -768,7 +803,7 @@ export default Vue.extend({
 
       const days = this.$t('campaigns.dailyLimitDays', {
         num: this.$utils.formatNumber(limit),
-        days: Math.ceil(this.estRecipients / limit),
+        days: Math.ceil(Math.max(this.estRecipients - this.estExcluded, 0) / limit),
       });
       return `${days} ${help}`;
     },
@@ -794,11 +829,13 @@ export default Vue.extend({
     estimateParams(params) {
       clearTimeout(this.estTimer);
       this.estRecipients = null;
+      this.estExcluded = 0;
       if (params.ids.length) {
         this.estTimer = setTimeout(() => {
-          this.$api.getRecipientEstimate(params.ids, params.type).then((data) => {
+          this.$api.getRecipientEstimate(params.ids, params.type, params.excludeUnengaged).then((data) => {
             if (params === this.estimateParams) {
               this.estRecipients = data.count;
+              this.estExcluded = data.excluded || 0;
             }
           }).catch(() => { /* The API interceptor reports the error. */ });
         }, 300);

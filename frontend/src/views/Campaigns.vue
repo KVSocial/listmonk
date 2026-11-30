@@ -105,6 +105,9 @@
         <p class="is-size-7 has-text-grey mb-1" data-cy="recipient-estimate">
           {{ $t('campaigns.recipientEstimate', { num: $utils.formatNumber(props.row.startedAt ? props.row.toSend : props.row.estRecipients) }) }}
         </p>
+        <p v-if="props.row.excludeUnengaged > 0" class="is-size-7 has-text-grey mb-1">
+          {{ $t('campaigns.excludeUnengagedShort', { num: props.row.excludeUnengaged }) }}
+        </p>
         <p v-if="props.row.dailyLimit > 0" class="is-size-7 has-text-grey mb-1">
           {{ $t('campaigns.dailyLimitShort', { num: $utils.formatNumber(props.row.dailyLimit) }) }}
           <template v-if="dailyResumeAt(props.row)">
@@ -589,6 +592,7 @@ export default Vue.extend({
         content_type: c.contentType,
         messenger: c.messenger,
         daily_limit: c.dailyLimit,
+        exclude_unengaged: c.excludeUnengaged,
         tags: c.tags,
         template_id: c.templateId,
         body,

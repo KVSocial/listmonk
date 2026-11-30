@@ -47,6 +47,9 @@ type campContentReq struct {
 	To   string `json:"to"`
 }
 
+// maxExcludeUnengaged caps how many recent campaigns the unengaged exclusion looks back over.
+const maxExcludeUnengaged = 10
+
 var (
 	reFromAddress = regexp.MustCompile(`((.+?)\s)?<(.+?)@(.+?)>`)
 	reSlug        = regexp.MustCompile(`[^\p{L}\p{M}\p{N}]`)
@@ -347,6 +350,9 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 			}
 		}
 		o.ListIDs = curIDs
+
+		// The audience was filtered when the campaign started; keep the rule it started with.
+		o.ExcludeUnengaged = cm.ExcludeUnengaged
 	} else {
 		o.ListIDs = user.FilterListsByPerm(auth.PermTypeGet|auth.PermTypeManage, o.ListIDs)
 	}
@@ -750,6 +756,9 @@ func (a *App) validateCampaignFields(c campReq) (campReq, error) {
 	if c.DailyLimit < 0 {
 		c.DailyLimit = 0
 	}
+	if c.ExcludeUnengaged < 0 || c.ExcludeUnengaged > maxExcludeUnengaged {
+		return c, errors.New(a.i18n.Ts("campaigns.fieldInvalidExcludeUnengaged", "max", strconv.Itoa(maxExcludeUnengaged)))
+	}
 
 	if !a.manager.HasMessenger(c.Messenger) {
 		// If it's a specific SMTP, but it's no longer available (removed/disabled), fall back to general email messenger.
@@ -884,13 +893,25 @@ func canEditCampaign(status string) bool {
 
 // GetRecipientEstimate returns an approximate number of recipients for the
 // given list IDs (?list_id=1&list_id=2) based on the cached list stats.
+// With ?exclude_unengaged=N on a regular campaign, it also returns the exact
+// number of distinct subscribers that the unengaged exclusion would skip.
 func (a *App) GetRecipientEstimate(c echo.Context) error {
 	ids, err := parseStringIDs(c.Request().URL.Query()["list_id"])
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidID", "error", err.Error()))
 	}
 
-	var count int64
+	excludeN := 0
+	if v := c.QueryParam("exclude_unengaged"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > maxExcludeUnengaged {
+			return echo.NewHTTPError(http.StatusBadRequest,
+				a.i18n.Ts("campaigns.fieldInvalidExcludeUnengaged", "max", strconv.Itoa(maxExcludeUnengaged)))
+		}
+		excludeN = n
+	}
+
+	var count, excluded int64
 	if len(ids) > 0 {
 		typ := c.QueryParam("type")
 		if typ == "" {
@@ -906,9 +927,18 @@ func (a *App) GetRecipientEstimate(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusInternalServerError,
 				a.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.lists}", "error", err.Error()))
 		}
+
+		if excludeN > 0 && typ == models.CampaignTypeRegular {
+			if err := queries.GetUnengagedEstimate.Get(&excluded, pq.Array(ids), excludeN, all, pq.Array(permitted)); err != nil {
+				a.log.Printf("error fetching unengaged estimate: %v", err)
+				return echo.NewHTTPError(http.StatusInternalServerError,
+					a.i18n.Ts("globals.messages.errorFetching", "name", "{globals.terms.lists}", "error", err.Error()))
+			}
+		}
 	}
 
 	return c.JSON(http.StatusOK, okResp{struct {
-		Count int64 `json:"count"`
-	}{count}})
+		Count    int64 `json:"count"`
+		Excluded int64 `json:"excluded"`
+	}{count, excluded}})
 }

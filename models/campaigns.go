@@ -67,6 +67,9 @@ type Campaign struct {
 	DailySent        int       `db:"daily_sent" json:"daily_sent"`
 	DailyWindowStart null.Time `db:"daily_window_start" json:"daily_window_start"`
 
+	// Skip subscribers whose last N delivered campaigns have no open or click (0 = off).
+	ExcludeUnengaged int `db:"exclude_unengaged" json:"exclude_unengaged"`
+
 	// Approximate recipients, only populated by query-campaigns.
 	EstRecipients int64 `db:"est_recipients" json:"est_recipients"`
 
