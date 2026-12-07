@@ -20,6 +20,7 @@ func TestAddFeedbackID(t *testing.T) {
 		{name: "adds campaign label", campID: 183, want: []string{"c183:kvsocial"}},
 		{name: "keeps campaign header", campID: 183, custom: map[string]string{"Feedback-ID": "c183:webinar:kvsocial"}, want: []string{"c183:webinar:kvsocial"}},
 		{name: "keeps campaign header in any case", campID: 183, custom: map[string]string{"feedback-id": "series:kvsocial"}, want: []string{"series:kvsocial"}},
+		{name: "replaces an empty campaign header", campID: 183, custom: map[string]string{"Feedback-ID": " "}, want: []string{"c183:kvsocial"}},
 		{name: "skips messages without a campaign", campID: 0, want: nil},
 	}
 
