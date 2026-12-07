@@ -29,14 +29,21 @@ func (a *App) GetBounces(c echo.Context) error {
 	var (
 		campID, _ = strconv.Atoi(c.QueryParam("campaign_id"))
 		source    = c.FormValue("source")
+		typ       = c.FormValue("type")
 		orderBy   = c.FormValue("order_by")
 		order     = c.FormValue("order")
 
 		pg = a.pg.NewFromURL(c.Request().URL.Query())
 	)
 
+	switch typ {
+	case "", models.BounceTypeHard, models.BounceTypeSoft, models.BounceTypeComplaint:
+	default:
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.Ts("globals.messages.invalidFields", "name", "type"))
+	}
+
 	// Query and fetch bounces from the DB.
-	res, total, err := a.core.QueryBounces(campID, 0, source, orderBy, order, pg.Offset, pg.Limit)
+	res, total, err := a.core.QueryBounces(campID, 0, source, typ, orderBy, order, pg.Offset, pg.Limit)
 	if err != nil {
 		return err
 	}
@@ -66,7 +73,7 @@ func (a *App) GetSubscriberBounces(c echo.Context) error {
 	}
 
 	// Query and fetch bounces from the DB.
-	out, _, err := a.core.QueryBounces(0, subID, "", "", "", 0, 1000)
+	out, _, err := a.core.QueryBounces(0, subID, "", "", "", "", 0, 1000)
 	if err != nil {
 		return err
 	}

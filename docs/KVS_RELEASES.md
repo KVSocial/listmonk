@@ -510,11 +510,17 @@ message.
 
 ### Known provider limitations
 
-- Listmonk's native SendGrid handler records supported bounce events but does
-  not import SendGrid spam-report events.
+- From `v6.2.0-kvs.10`, SendGrid `spamreport` events, and `dropped` events with
+  reason `Spam Reporting Address`, are recorded as `complaint` bounces and
+  apply the configured complaint action. The Event Webhook must have **Spam
+  Reports** and **Dropped** enabled. Subscribers → Bounces can be filtered by
+  type to list them.
+- Gmail does not report individual complainers. From `v6.2.0-kvs.9`, campaign
+  mail carries `Feedback-ID: c<campaign ID>:kvsocial`, so Google Postmaster's
+  Feedback loop view can show spam rates per campaign.
 - SendGrid `deferred` events are not recorded as Listmonk soft bounces.
-- Provider-side unsubscribe or suppression changes are not automatically
-  mirrored into Listmonk subscriptions.
+- Provider-side unsubscribe or suppression changes, other than spam-report
+  suppressions, are not automatically mirrored into Listmonk subscriptions.
 - SMTP.com validation is a separate workstream and is not implied by this
   SendGrid result.
 

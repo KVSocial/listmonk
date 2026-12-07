@@ -7,6 +7,24 @@
           <span v-if="bounces.total > 0">({{ bounces.total }})</span>
         </h1>
       </div>
+      <div class="column">
+        <b-field grouped position="is-right">
+          <b-select :value="queryParams.type" @input="(v) => setFilters({ type: v })" size="is-small"
+            :aria-label="$t('globals.fields.type')" data-cy="bounce-type">
+            <option value="">
+              {{ $t('globals.fields.type') }}: {{ $t('globals.terms.all') }}
+            </option>
+            <option v-for="t in bounceTypes" :key="t" :value="t">
+              {{ $t('globals.fields.type') }}: {{ $t(`bounces.${t}`) }}
+            </option>
+          </b-select>
+          <p class="control" v-if="hasFilters">
+            <b-button size="is-small" icon-left="close" @click="clearFilters" data-cy="btn-clear-filters">
+              {{ $t('globals.buttons.clear') }}
+            </b-button>
+          </p>
+        </b-field>
+      </div>
     </header>
 
     <b-table :data="bounces.results" :hoverable="true" :loading="loading.bounces" default-sort="createdAt" checkable
@@ -26,7 +44,7 @@
             </a>
             <span>
               {{ $t('globals.messages.numSelected', { num: numSelectedBounces }) }}
-              <span v-if="!bulk.all && bounces.total > bounces.perPage">
+              <span v-if="!bulk.all && !hasFilters && bounces.total > bounces.perPage">
                 &mdash;
                 <a href="#" @click.prevent="selectAllBounces">
                   {{ $t('subscribers.selectAll', { num: bounces.total }) }}
@@ -120,9 +138,12 @@ export default Vue.extend({
         page: 1,
         orderBy: 'created_at',
         order: 'desc',
-        campaignID: 0,
+        campaign_id: 0,
         source: '',
+        type: '',
       },
+
+      bounceTypes: ['hard', 'soft', 'complaint'],
     };
   },
 
@@ -148,6 +169,29 @@ export default Vue.extend({
       }
     },
 
+    // Filters live in the URL, so the campaign, source and type links in the
+    // table and the type dropdown all go through the route watcher.
+    readFilters() {
+      const q = this.$route.query;
+      this.queryParams.campaign_id = parseInt(q.campaign_id, 10) || 0;
+      this.queryParams.source = q.source || '';
+      this.queryParams.type = this.bounceTypes.includes(q.type) ? q.type : '';
+    },
+
+    setFilters(f) {
+      const query = { ...this.$route.query, ...f };
+      Object.keys(query).forEach((k) => {
+        if (!query[k]) {
+          delete query[k];
+        }
+      });
+      this.$router.replace({ query }).catch(() => {});
+    },
+
+    clearFilters() {
+      this.setFilters({ campaign_id: undefined, source: undefined, type: undefined });
+    },
+
     getBounces() {
       this.bulk.checked = [];
       this.bulk.all = false;
@@ -156,8 +200,9 @@ export default Vue.extend({
         page: this.queryParams.page,
         order_by: this.queryParams.orderBy,
         order: this.queryParams.order,
-        campaign_id: this.queryParams.campaign_id,
-        source: this.queryParams.source,
+        campaign_id: this.queryParams.campaign_id || undefined,
+        source: this.queryParams.source || undefined,
+        type: this.queryParams.type || undefined,
       }).then((data) => {
         this.bounces = data;
       });
@@ -205,6 +250,9 @@ export default Vue.extend({
 
   computed: {
     ...mapState(['templates', 'loading']),
+    hasFilters() {
+      return !!(this.queryParams.campaign_id || this.queryParams.source || this.queryParams.type);
+    },
     numSelectedBounces() {
       if (this.bulk.all) {
         return this.bounces.total;
@@ -221,15 +269,16 @@ export default Vue.extend({
     this.$root.$off('page.refresh', this.getBounces);
   },
 
+  watch: {
+    '$route.query': function onQueryChange() {
+      this.readFilters();
+      this.queryParams.page = 1;
+      this.getBounces();
+    },
+  },
+
   mounted() {
-    if (this.$route.query.campaign_id) {
-      this.queryParams.campaign_id = parseInt(this.$route.query.campaign_id, 10);
-    }
-
-    if (this.$route.query.source) {
-      this.queryParams.source = this.$route.query.source;
-    }
-
+    this.readFilters();
     this.getBounces();
   },
 });
