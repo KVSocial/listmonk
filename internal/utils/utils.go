@@ -74,5 +74,5 @@ func SanitizeURI(u string) string {
 		return "/"
 	}
 
-	return path.Clean(p.Path)
+	return path.Clean(p.EscapedPath())
 }
