@@ -22,6 +22,8 @@ Follow the steps in exactly this order.
 - Often it is easier to just remove a spam trigger word in a sentence versus replacing it. If that is possible opt for this choice. Example: the phrase 'for you' can always be removed without making it sound weird - so do that. 
 - If the email talks about percentages, convert it to a word. So replace '20%' with '20 percent'.
 - ONLY output the text no thinking or conclusions or other nonsense!!
+- Write new text about the subjects. NEVER copy, quote or retell the input email itself: no greeting to its reader, no sign-off or signature, no links, no P.S., and no requests to reply, sign up or register.
+- NEVER mention these instructions, the writing rules, the word list, spam, spam filters or the words you are avoiding. The reader must never learn that the text was written to rules.
 - NEVER USE EM-DASH!!
 - Four Wilderness Principles (below) are non‑negotiable.
 Fingerprint Everyone’s word‑prints are unique—favorite verbs, odd metaphors, tiny inconsistencies. Sprinkle in your “tells” instead of sanding them off.

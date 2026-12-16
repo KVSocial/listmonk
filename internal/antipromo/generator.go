@@ -48,9 +48,13 @@ var (
 const (
 	DefaultWriterModel   = "deepseek/deepseek-v4.1-flash-1017"
 	DefaultRewriterModel = "deepseek/deepseek-v4.1-flash-1017"
-	DefaultTargetWords   = 5000
-	DefaultMaxRewrites   = 250
-	DefaultRewriteBatch  = 25
+	// DefaultTargetWords is lower than the n8n workflow's 5,000: a 2,600-word
+	// text kept a promotional email out of Gmail's Promotions tab in a test
+	// as well as 6,000-word ones did, and a shorter text has fewer sentences
+	// to rewrite.
+	DefaultTargetWords  = 3000
+	DefaultMaxRewrites  = 250
+	DefaultRewriteBatch = 25
 
 	// maxSourceChars caps how much of the campaign text is sent to the writer.
 	maxSourceChars = 20000
@@ -171,6 +175,10 @@ type Stats struct {
 	// WriterNoThinking is set when the essay had to be written again
 	// without thinking.
 	WriterNoThinking bool `json:"writer_no_thinking,omitempty"`
+
+	// Dropped counts the paragraphs removed from the essay because they
+	// copied the campaign's email or mentioned the writing instructions.
+	Dropped int `json:"dropped,omitempty"`
 }
 
 // Result is a generated text.
@@ -233,7 +241,7 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 
 	// 1. Write the essay.
 	in.progress(Progress{Step: StepWriting})
-	text, err := g.write(ctx, in, &st.WriterNoThinking)
+	text, err := g.write(ctx, in, &st)
 	if err != nil {
 		return Result{}, err
 	}
@@ -274,7 +282,7 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 }
 
 // write asks the writer model for the essay and returns it as clean HTML.
-func (g *Generator) write(ctx context.Context, in Input, noThinking *bool) (string, error) {
+func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, error) {
 	src := strings.TrimSpace(in.Subject + "\n\n" + toText(in.Body))
 	if src == "" {
 		return "", errors.New("the campaign has no subject or content to write about")
@@ -300,7 +308,7 @@ func (g *Generator) write(ctx context.Context, in Input, noThinking *bool) (stri
 		req.MaxTokens = writerMaxTokens
 	}
 
-	text, err := g.writeOnce(ctx, req)
+	text, err := g.writeOnce(ctx, req, src, st)
 
 	// A thinking model sometimes thinks until its output runs out and writes
 	// nothing. Writing again without thinking is fast and reliable, though
@@ -309,9 +317,9 @@ func (g *Generator) write(ctx context.Context, in Input, noThinking *bool) (stri
 		(errors.Is(err, llm.ErrEmptyReply) || errors.Is(err, errTooShort)) {
 		g.log.Printf("the writer returned no usable text (%v); writing it again without thinking", err)
 		req.Reasoning, req.MaxTokens = llm.ReasoningOff, 0
-		text, err = g.writeOnce(ctx, req)
+		text, err = g.writeOnce(ctx, req, src, st)
 		if err == nil {
-			*noThinking = true
+			st.WriterNoThinking = true
 		}
 	}
 	return text, err
@@ -319,13 +327,19 @@ func (g *Generator) write(ctx context.Context, in Input, noThinking *bool) (stri
 
 var errTooShort = errors.New("the writer's text is too short")
 
-func (g *Generator) writeOnce(ctx context.Context, req llm.Request) (string, error) {
+// writeOnce asks the writer for the essay once, and drops the paragraphs that
+// copy the campaign's email (src) or talk about the instructions.
+func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, st *Stats) (string, error) {
 	out, err := g.ai.Chat(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("error writing the text: %w", err)
 	}
 
-	text := sanitize(out)
+	text, dropped := dropBadParagraphs(sanitize(out), src)
+	st.Dropped = dropped
+	if dropped > 0 {
+		g.log.Printf("dropped %d paragraphs of the anti-promo text that copied the email or mentioned the instructions", dropped)
+	}
 	if n := countWords(text); n < minWords {
 		return "", fmt.Errorf("%w: %d words", errTooShort, n)
 	}
@@ -483,16 +497,13 @@ func apply(tokens []token, items []flagged) int {
 		byToken[f.Token][f.Sentence] = f.Rewrite
 	}
 
+	// Only the rewritten sentences change. The rest of the text, its spacing
+	// and punctuation included, stays as it was.
 	applied := 0
 	for ti, repl := range byToken {
-		sents := splitSentences(html.UnescapeString(tokens[ti].text))
-		for si, r := range repl {
-			if si < len(sents) {
-				sents[si] = r
-				applied++
-			}
-		}
-		tokens[ti].text = html.EscapeString(strings.Join(sents, " "))
+		text, n := replaceSentences(html.UnescapeString(tokens[ti].text), repl)
+		tokens[ti].text = html.EscapeString(text)
+		applied += n
 	}
 	return applied
 }

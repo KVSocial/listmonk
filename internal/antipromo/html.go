@@ -5,17 +5,18 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
-	reTag       = regexp.MustCompile(`<[^>]+>`)
-	reTagName   = regexp.MustCompile(`^<\s*(/?)\s*([a-zA-Z0-9]+)`)
-	reSentence  = regexp.MustCompile(`[^.!?…]+[.!?…]*|"[^"]+"|“[^”]+”|‘[^’]+’`)
-	reSpaces    = regexp.MustCompile(`\s+`)
-	reTplExpr   = regexp.MustCompile(`\{\{.*?\}\}`)
-	reHiddenEls = regexp.MustCompile(`(?is)<(style|script|head|title)\b.*?</(style|script|head|title)\s*>`)
-	reBodyClose = regexp.MustCompile(`(?i)</body\s*>`)
-	reCodeFence = regexp.MustCompile("(?s)^```[a-zA-Z]*\\s*(.*?)\\s*```$")
+	reTag         = regexp.MustCompile(`<[^>]+>`)
+	reTagName     = regexp.MustCompile(`^<\s*(/?)\s*([a-zA-Z0-9]+)`)
+	reSentenceEnd = regexp.MustCompile(`[.!?…]+["'”’)\]]*(?:\s+|$)`)
+	reSpaces      = regexp.MustCompile(`\s+`)
+	reTplExpr     = regexp.MustCompile(`\{\{.*?\}\}`)
+	reHiddenEls   = regexp.MustCompile(`(?is)<(style|script|head|title)\b.*?</(style|script|head|title)\s*>`)
+	reBodyClose   = regexp.MustCompile(`(?i)</body\s*>`)
+	reCodeFence   = regexp.MustCompile("(?s)^```[a-zA-Z]*\\s*(.*?)\\s*```$")
 )
 
 // token is a piece of HTML: either a whole tag or the text between tags.
@@ -49,25 +50,63 @@ func join(tokens []token) string {
 	return b.String()
 }
 
-// splitSentences splits text into sentences, keeping the end punctuation
-// with each sentence, the same way as the n8n workflow.
-func splitSentences(text string) []string {
-	n := strings.TrimSpace(reSpaces.ReplaceAllString(text, " "))
-	if n == "" {
-		return nil
-	}
-	parts := reSentence.FindAllString(n, -1)
-	if len(parts) == 0 {
-		return []string{n}
-	}
+// span is the position of a sentence in a text, as byte offsets, without
+// the spaces around it.
+type span struct{ start, end int }
 
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
+// sentenceSpans finds the sentences in text. A sentence ends at ., !, ? or …
+// followed by a space or the end of the text, and keeps the closing quotes and
+// brackets that follow its end punctuation. So "4.2", "draw.io" and a quote
+// such as “It works.” stay whole.
+func sentenceSpans(text string) []span {
+	var out []span
+	add := func(a, b int) {
+		s := text[a:b]
+		a += len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace))
+		b -= len(s) - len(strings.TrimRightFunc(s, unicode.IsSpace))
+		if a < b {
+			out = append(out, span{a, b})
 		}
 	}
+
+	start := 0
+	for _, loc := range reSentenceEnd.FindAllStringIndex(text, -1) {
+		add(start, loc[1])
+		start = loc[1]
+	}
+	add(start, len(text))
 	return out
+}
+
+// splitSentences returns the sentences in text, each with its spaces
+// collapsed.
+func splitSentences(text string) []string {
+	spans := sentenceSpans(text)
+	out := make([]string, len(spans))
+	for i, sp := range spans {
+		out[i] = reSpaces.ReplaceAllString(text[sp.start:sp.end], " ")
+	}
+	return out
+}
+
+// replaceSentences replaces the sentences of text at the given indexes (as
+// sentenceSpans numbers them) and leaves everything else as it was.
+func replaceSentences(text string, repl map[int]string) (string, int) {
+	spans := sentenceSpans(text)
+	var b strings.Builder
+	last, n := 0, 0
+	for i, sp := range spans {
+		r, ok := repl[i]
+		if !ok {
+			continue
+		}
+		b.WriteString(text[last:sp.start])
+		b.WriteString(r)
+		last = sp.end
+		n++
+	}
+	b.WriteString(text[last:])
+	return b.String(), n
 }
 
 // allowedTags are the only tags kept in generated text.

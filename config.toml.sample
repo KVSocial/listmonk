@@ -40,7 +40,7 @@ params = ""
 # word target; fully on, it is slow and sometimes returns nothing.
 # writer_reasoning = "low"
 # rewriter_reasoning = "off"
-# target_words = 5000
+# target_words = 3000
 
 # Team alerts, e.g. a scheduled campaign held back because its anti-promo text
 # failed. Posted to a Pumble channel through an incoming webhook. Set the URL
