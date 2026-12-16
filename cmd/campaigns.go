@@ -353,6 +353,10 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 
 		// The audience was filtered when the campaign started; keep the rule it started with.
 		o.ExcludeUnengaged = cm.ExcludeUnengaged
+
+		// The anti-promo text (and its A/B split) is fixed once sending has started.
+		o.AntiPromo = cm.AntiPromo
+		o.AntiPromoAB = cm.AntiPromoAB
 	} else {
 		o.ListIDs = user.FilterListsByPerm(auth.PermTypeGet|auth.PermTypeManage, o.ListIDs)
 	}
@@ -363,9 +367,22 @@ func (a *App) UpdateCampaign(c echo.Context) error {
 		o = c
 	}
 
+	// A scheduled campaign can't wait on a text nothing can generate.
+	if cm.Status == models.CampaignStatusScheduled && o.AntiPromo && a.antiPromo.gen == nil {
+		return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("campaigns.antiPromoNotConfigured"))
+	}
+
 	out, err := a.core.UpdateCampaign(id, o.Campaign, o.ListIDs, o.MediaIDs)
 	if err != nil {
 		return err
+	}
+
+	// Editing a scheduled campaign can switch the text on or change what it
+	// is about: generate it again so it's ready, or the campaign waits.
+	if out.Status == models.CampaignStatusScheduled {
+		if _, err := a.prepareAntiPromo(out); err != nil {
+			a.log.Printf("error preparing anti-promo text of campaign %d: %v", id, err)
+		}
 	}
 
 	return c.JSON(http.StatusOK, okResp{out})
@@ -388,10 +405,38 @@ func (a *App) UpdateCampaignStatus(c echo.Context) error {
 		return err
 	}
 
+	// A campaign with the anti-promo text switched on sends only once its
+	// text is ready. Generation is queued if needed, and the campaign waits.
+	startsWhenReady := false
+	if req.Status == models.CampaignStatusRunning || req.Status == models.CampaignStatusScheduled {
+		camp, err := a.core.GetCampaign(id, "", "")
+		if err != nil {
+			return err
+		}
+		ready, err := a.prepareAntiPromo(camp)
+		if err != nil {
+			return err
+		}
+
+		// Started before its text is ready: schedule it for now, so it starts
+		// as soon as the text is ready.
+		if !ready && req.Status == models.CampaignStatusRunning && camp.Status == models.CampaignStatusDraft && !camp.SendAt.Valid {
+			if _, err := a.queries.SetCampaignSendNow.Exec(id); err != nil {
+				a.log.Printf("error scheduling campaign %d: %v", id, err)
+				return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+			}
+			startsWhenReady = true
+		}
+	}
+
 	// Update the campaign status in the DB.
 	out, err := a.core.UpdateCampaignStatus(id, req.Status)
 	if err != nil {
 		return err
+	}
+	// The DB turns "running" into "scheduled" for a campaign with a send time.
+	if startsWhenReady {
+		out.Status = models.CampaignStatusScheduled
 	}
 
 	// If the campaign is being stopped, send the signal to the manager to stop it in flight.
@@ -615,6 +660,20 @@ func (a *App) TestCampaign(c echo.Context) error {
 		}
 	}
 
+	// With the anti-promo text switched on in the form, test messages carry
+	// the last generated text, whichever half of an A/B test the recipient is in.
+	camp.AntiPromo = req.AntiPromo
+	camp.AntiPromoAB = false
+	if camp.AntiPromo {
+		ap, err := a.getAntiPromo(id)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		}
+		if ap != nil {
+			camp.AntiPromoHTML = ap.HTML
+		}
+	}
+
 	// Send the test messages.
 	for _, s := range subs {
 		sub := s
@@ -755,6 +814,10 @@ func (a *App) validateCampaignFields(c campReq) (campReq, error) {
 
 	if c.DailyLimit < 0 {
 		c.DailyLimit = 0
+	}
+	// The A/B test only applies when the anti-promo text is on.
+	if !c.AntiPromo {
+		c.AntiPromoAB = false
 	}
 	if c.ExcludeUnengaged < 0 || c.ExcludeUnengaged > maxExcludeUnengaged {
 		return c, errors.New(a.i18n.Ts("campaigns.fieldInvalidExcludeUnengaged", "max", strconv.Itoa(maxExcludeUnengaged)))

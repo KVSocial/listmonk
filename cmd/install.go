@@ -270,8 +270,10 @@ func installCampaign(campTplID, archiveTplID int, q *models.Queries) {
 		`{"name": "Subscriber"}`,
 		nil,
 		nil,
-		0, // daily_limit
-		0, // exclude_unengaged
+		0,     // daily_limit
+		0,     // exclude_unengaged
+		false, // anti_promo
+		false, // anti_promo_ab
 	); err != nil {
 		lo.Fatalf("error creating sample campaign: %v", err)
 	}

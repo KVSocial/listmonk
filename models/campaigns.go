@@ -70,6 +70,19 @@ type Campaign struct {
 	// Skip subscribers whose last N delivered campaigns have no open or click (0 = off).
 	ExcludeUnengaged int `db:"exclude_unengaged" json:"exclude_unengaged"`
 
+	// Gmail anti-promo: add generated hidden text to the email (off by default).
+	// With AntiPromoAB, only half the recipients get it (see AntiPromoVariant).
+	AntiPromo   bool `db:"anti_promo" json:"anti_promo"`
+	AntiPromoAB bool `db:"anti_promo_ab" json:"anti_promo_ab"`
+
+	// AntiPromoHTML is the generated hidden text, joined in by the
+	// next-campaigns query and loaded for test sends.
+	AntiPromoHTML string `db:"anti_promo_html" json:"-"`
+
+	// AntiPromoStatus is the anti-promo text's generation status, filled in
+	// the campaign list.
+	AntiPromoStatus string `db:"anti_promo_status" json:"anti_promo_status"`
+
 	// Approximate recipients, only populated by query-campaigns.
 	EstRecipients int64 `db:"est_recipients" json:"est_recipients"`
 

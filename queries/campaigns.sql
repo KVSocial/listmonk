@@ -25,7 +25,7 @@ WITH tpl AS (
 camp AS (
     INSERT INTO campaigns (uuid, type, name, subject, from_email, body, altbody,
         content_type, send_at, headers, attribs, tags, messenger, template_id, to_send,
-        max_subscriber_id, archive, archive_slug, archive_template_id, archive_meta, body_source, daily_limit, exclude_unengaged)
+        max_subscriber_id, archive, archive_slug, archive_template_id, archive_meta, body_source, daily_limit, exclude_unengaged, anti_promo, anti_promo_ab)
         SELECT $1, $2, $3, $4, $5,
             -- body
             COALESCE(NULLIF($6, ''), (SELECT body FROM tpl), ''),
@@ -44,7 +44,9 @@ camp AS (
             -- daily_limit
             GREATEST(COALESCE($22::INT, 0), 0),
             -- exclude_unengaged
-            LEAST(GREATEST(COALESCE($23::INT, 0), 0), 10)
+            LEAST(GREATEST(COALESCE($23::INT, 0), 0), 10),
+            -- anti_promo, anti_promo_ab
+            COALESCE($24::BOOLEAN, false), COALESCE($25::BOOLEAN, false)
         RETURNING id
 ),
 med AS (
@@ -83,7 +85,8 @@ SELECT  c.*,
         AND CASE WHEN c.type = 'optin' THEN lists.optin = 'double' AND m.status = 'unconfirmed'
                  WHEN lists.optin = 'double' THEN m.status = 'confirmed'
                  ELSE m.status != 'unsubscribed' END
-    ) AS est_recipients
+    ) AS est_recipients,
+    COALESCE((SELECT ap.status FROM campaign_anti_promo ap WHERE ap.campaign_id = c.id AND c.anti_promo), '') AS anti_promo_status
 FROM campaigns c
 WHERE ($1 = 0 OR id = $1)
     AND (CARDINALITY($2::campaign_status[]) = 0 OR status = ANY($2))
@@ -285,6 +288,15 @@ WITH camps AS (
     LEFT JOIN templates ON (templates.id = campaigns.template_id)
     WHERE (status='running' OR (status='scheduled' AND NOW() >= campaigns.send_at))
     AND NOT(campaigns.id = ANY($1::INT[]))
+    -- Hold a campaign with the anti-promo text switched on until its text is
+    -- ready. One that has started sending keeps going with the text it has.
+    AND NOT (
+        campaigns.anti_promo AND campaigns.content_type != 'plain' AND campaigns.started_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM campaign_anti_promo ap
+            WHERE ap.campaign_id = campaigns.id AND ap.status = 'ready' AND ap.html != ''
+        )
+    )
     -- Skip campaigns that have exhausted their daily send limit in the current 24h window.
     AND NOT (
         campaigns.daily_limit > 0
@@ -326,7 +338,9 @@ u AS (
     FROM camps c LEFT JOIN counts co ON co.campaign_id = c.id
     WHERE ca.id = c.id AND (NOT c.audience_frozen OR c.status != 'running')
 )
-SELECT camps.*, campMedia.media_id FROM camps LEFT JOIN campMedia ON (campMedia.campaign_id = camps.id);
+SELECT camps.*, campMedia.media_id, COALESCE(ap.html, '') AS anti_promo_html FROM camps
+    LEFT JOIN campMedia ON (campMedia.campaign_id = camps.id)
+    LEFT JOIN campaign_anti_promo ap ON (ap.campaign_id = camps.id AND camps.anti_promo);
 
 -- name: get-campaign-analytics-unique-counts
 WITH intval AS (
@@ -481,6 +495,8 @@ WITH camp AS (
         body_source=$20,
         daily_limit=GREATEST(COALESCE($21::INT, 0), 0),
         exclude_unengaged=LEAST(GREATEST(COALESCE($22::INT, 0), 0), 10),
+        anti_promo=COALESCE($23::BOOLEAN, false),
+        anti_promo_ab=COALESCE($24::BOOLEAN, false),
         updated_at=NOW()
     WHERE id = $1 RETURNING id
 ),

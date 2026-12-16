@@ -352,6 +352,12 @@ export const changeCampaignStatus = async (id, status) => http.put(
   { loading: models.campaigns },
 );
 
+// Gmail anti-promo text of a campaign: status, generated text and A/B results.
+export const getCampaignAntiPromo = async (id) => http.get(`/api/campaigns/${id}/anti-promo`);
+
+// Queues the (re)generation of a campaign's anti-promo text.
+export const generateCampaignAntiPromo = async (id) => http.post(`/api/campaigns/${id}/anti-promo`);
+
 export const updateCampaignArchive = async (id, data) => http.put(
   `/api/campaigns/${id}/archive`,
   data,

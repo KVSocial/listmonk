@@ -1,0 +1,282 @@
+package antipromo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/knadh/listmonk/internal/llm"
+)
+
+func TestScannerMatches(t *testing.T) {
+	s := NewScanner([]string{"act now", "free", "100%", "Click Here", "", "free", "café"})
+
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"Act now, it's FREE!", []string{"act now", "free"}},
+		{"Freedom is not free-ish", nil},
+		{"Get 100% of it", []string{"100%"}},
+		{"Please click   here.", []string{"Click Here"}},
+		{"A cafe by the sea", []string{"café"}},
+		{"Nothing to see", nil},
+	}
+	for _, c := range cases {
+		if got := s.Matches(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("Matches(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if s.Len() != 5 {
+		t.Errorf("Len() = %d, want 5 (blank and duplicate dropped)", s.Len())
+	}
+}
+
+func TestDefaultLists(t *testing.T) {
+	if n := len(DefaultSpamWords()); n != 911 {
+		t.Errorf("DefaultSpamWords() has %d phrases, want 911", n)
+	}
+	d := DefaultDisclaimer()
+	if strings.Contains(strings.ToLower(d), "mailvio") {
+		t.Error("the disclaimer still names Mailvio")
+	}
+	if strings.Contains(d, `\n`) {
+		t.Error("the disclaimer contains a literal \\n")
+	}
+	out, err := Spin(d, func(int) int { return 0 })
+	if err != nil {
+		t.Fatalf("Spin(disclaimer): %v", err)
+	}
+	if strings.ContainsAny(out, "{}|") {
+		t.Errorf("spun disclaimer still has spintax: %q", out[:200])
+	}
+}
+
+func TestSpin(t *testing.T) {
+	first := func(int) int { return 0 }
+	last := func(n int) int { return n - 1 }
+
+	cases := []struct {
+		in   string
+		intn func(int) int
+		want string
+	}{
+		{"{Hi|Hello} {there|friend}", first, "Hi there"},
+		{"{Hi|Hello} {there|friend}", last, "Hello friend"},
+		{"{a {b|c}|d}", first, "a b"},
+		{"{a {b|c}|d}", last, "d"},
+		{`price \{x\} {1\|2|3}`, first, "price {x} 1|2"},
+		{"no spintax", first, "no spintax"},
+		{"{|empty}", first, ""},
+	}
+	for _, c := range cases {
+		got, err := Spin(c.in, c.intn)
+		if err != nil || got != c.want {
+			t.Errorf("Spin(%q) = %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+
+	if _, err := Spin("{a|b", first); err == nil {
+		t.Error("Spin accepted unbalanced braces")
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	in := "```html\n<p class=\"x\">Hello <a href=\"https://evil\">world</a> &amp; you<br>" +
+		"<script>alert(1)</script><img src=x></p>\n```"
+	want := `<p>Hello world &amp; you<br />alert(1)</p>`
+	if got := sanitize(in); got != want {
+		t.Errorf("sanitize() = %q, want %q", got, want)
+	}
+}
+
+func TestToText(t *testing.T) {
+	in := `<html><head><title>T</title><style>p{color:red}</style></head><body>` +
+		`<p>Hi {{ .Subscriber.FirstName }},</p><p>Fish &amp; chips</p></body></html>`
+	if got, want := toText(in), "Hi , Fish & chips"; got != want {
+		t.Errorf("toText() = %q, want %q", got, want)
+	}
+}
+
+func TestInject(t *testing.T) {
+	got := string(Inject([]byte("<html><body><p>x</p></BODY></html>"), "<p>hidden</p>"))
+	if !strings.Contains(got, `<p>x</p>`+"\n"+`<div class="kvs-ap" style="display:none;`) ||
+		!strings.HasSuffix(got, "</div>\n</BODY></html>") {
+		t.Errorf("Inject() = %q", got)
+	}
+
+	if got := string(Inject([]byte("<p>x</p>"), "<p>h</p>")); !strings.HasPrefix(got, "<p>x</p>\n<div") {
+		t.Errorf("Inject() without </body> = %q", got)
+	}
+	if got := string(Inject([]byte("<p>x</p>"), "  ")); got != "<p>x</p>" {
+		t.Errorf("Inject() with empty text = %q", got)
+	}
+}
+
+// fakeAI answers the writer with a fixed essay and the rewriter by applying
+// a replacement table to each sentence.
+type fakeAI struct {
+	essay    string
+	replace  [][2]string // applied in order
+	failRewr bool
+	// emptyThinking makes the writer return nothing while thinking.
+	emptyThinking bool
+	calls         []llm.Request
+}
+
+func (f *fakeAI) Chat(_ context.Context, r llm.Request) (string, error) {
+	f.calls = append(f.calls, r)
+	if !r.JSON {
+		if f.emptyThinking && r.Reasoning != llm.ReasoningOff {
+			return "", fmt.Errorf("%w (finish reason: %q)", llm.ErrEmptyReply, "length")
+		}
+		return f.essay, nil
+	}
+	if f.failRewr {
+		return "", errors.New("boom")
+	}
+
+	user := r.Messages[1].Content
+	var items []rewriteItem
+	if err := json.Unmarshal([]byte(user[strings.LastIndex(user, "Sentences:\n")+len("Sentences:\n"):]), &items); err != nil {
+		return "", err
+	}
+
+	var out rewriteReply
+	for _, it := range items {
+		text := it.Sentence
+		for _, r := range f.replace {
+			text = strings.ReplaceAll(text, r[0], r[1])
+		}
+		out.Items = append(out.Items, struct {
+			ID   int    `json:"id"`
+			Text string `json:"text"`
+		}{it.ID, text})
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+func testGenerator(ai llm.Chatter) *Generator {
+	g := New(Config{
+		SpamWords:  []string{"free", "act now", "guarantee"},
+		Disclaimer: "<p>{Thanks|Thank you} for reading.</p>",
+	}, ai, log.New(io.Discard, "", 0))
+	g.intn = func(int) int { return 0 }
+	return g
+}
+
+func essay(sentences ...string) string {
+	pad := strings.Repeat("Plain words about gardens and soil. ", 60)
+	return "<p>" + strings.Join(sentences, " ") + "</p><p>" + pad + "</p>"
+}
+
+func TestGenerate(t *testing.T) {
+	ai := &fakeAI{
+		essay: essay("Soil is free to improve.", "We act now on weeds.", "Water is a guarantee of growth."),
+		// "guarantee" is rewritten into another listed phrase, so that sentence stays.
+		replace: [][2]string{{"free", "easy"}, {"act now", "move quickly"}, {"guarantee", "free"}},
+	}
+	var steps []Progress
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening", Body: "<p>Tips</p>",
+		Progress: func(p Progress) { steps = append(steps, p) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Writing, rewriting 3 sentences in one batch, then one retry.
+	wantSteps := []Progress{{StepWriting, 0, 0}, {StepRewriting, 0, 3}, {StepRewriting, 3, 3}, {StepRetrying, 0, 1}, {StepRetrying, 1, 1}}
+	if fmt.Sprint(steps) != fmt.Sprint(wantSteps) {
+		t.Errorf("progress = %v, want %v", steps, wantSteps)
+	}
+
+	h := res.HTML
+	for _, want := range []string{"Soil is easy to improve.", "We move quickly on weeds.",
+		"Water is a guarantee of growth.", "<p>Thanks for reading.</p>"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("result lacks %q", want)
+		}
+	}
+	if res.Stats.Flagged != 3 || res.Stats.Rewritten != 2 || res.Stats.Remaining != 1 {
+		t.Errorf("stats = %+v, want flagged 3, rewritten 2, remaining 1", res.Stats)
+	}
+
+	// One writer call, one rewrite batch, then one retry for the unclean sentence.
+	if len(ai.calls) != 3 {
+		t.Errorf("made %d AI calls, want 3", len(ai.calls))
+	}
+	if sys := ai.calls[0].Messages[0].Content; !strings.Contains(sys, "act now") || !strings.Contains(sys, "5000 words") {
+		t.Error("the writer prompt lacks the spam list or the word target")
+	}
+	if !strings.Contains(ai.calls[0].Messages[1].Content, "Gardening") {
+		t.Error("the writer did not get the campaign subject")
+	}
+	// By default the writer thinks a little and the rewriter doesn't.
+	for i, c := range ai.calls {
+		want := llm.ReasoningOff
+		if i == 0 {
+			want = llm.ReasoningLow
+		}
+		if c.Reasoning != want {
+			t.Errorf("call %d: reasoning = %q, want %q", i, c.Reasoning, want)
+		}
+	}
+}
+
+func TestGenerateReasoningSetting(t *testing.T) {
+	for _, tc := range []struct {
+		setting string
+		want    string
+	}{{"on", "on"}, {"off", "off"}, {"high", "high"}, {ReasoningModel, ""}, {"nonsense", "off"}} {
+		ai := &fakeAI{essay: essay("Soil is free to improve.")}
+		g := New(Config{SpamWords: []string{"free"}, Disclaimer: "-", WriterReasoning: tc.setting, RewriterReasoning: tc.setting},
+			ai, log.New(io.Discard, "", 0))
+		if _, err := g.Generate(context.Background(), Input{Subject: "Gardening"}); err != nil {
+			t.Fatal(err)
+		}
+		for i, c := range ai.calls {
+			if c.Reasoning != tc.want {
+				t.Errorf("%s: call %d reasoning = %q, want %q", tc.setting, i, c.Reasoning, tc.want)
+			}
+		}
+	}
+}
+
+func TestGenerateKeepsTextWhenRewriterFails(t *testing.T) {
+	ai := &fakeAI{essay: essay("Soil is free to improve."), failRewr: true}
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.HTML, "Soil is free to improve.") || res.Stats.RewriteErrors != 2 || res.Stats.Remaining != 1 {
+		t.Errorf("got stats %+v", res.Stats)
+	}
+}
+
+func TestGenerateRejectsShortEssay(t *testing.T) {
+	ai := &fakeAI{essay: "<p>Too short.</p>"}
+	if _, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "x"}); err == nil {
+		t.Error("accepted a too-short essay")
+	}
+}
+
+func TestGenerateWritesAgainWithoutThinking(t *testing.T) {
+	ai := &fakeAI{essay: essay("Soil is good."), emptyThinking: true}
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stats.WriterNoThinking || !strings.Contains(res.HTML, "Soil is good.") {
+		t.Fatalf("stats = %+v", res.Stats)
+	}
+	if len(ai.calls) != 2 || ai.calls[0].MaxTokens != writerMaxTokens ||
+		ai.calls[1].Reasoning != llm.ReasoningOff || ai.calls[1].MaxTokens != 0 {
+		t.Fatalf("writer calls = %+v", ai.calls)
+	}
+}
