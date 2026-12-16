@@ -22,3 +22,31 @@ max_lifetime = "300s"
 
 # Optional space separated Postgres DSN params. eg: "application_name=listmonk gssencmode=disable"
 params = ""
+
+# AI models, used by the Gmail anti-promo text of campaigns. Any OpenAI-compatible
+# API works; OpenRouter is the default. Prefer setting the key as an
+# environment variable instead: LISTMONK_ai__api_key=sk-or-...
+# [ai]
+# api_key = ""
+# base_url = "https://openrouter.ai/api/v1"
+# Per request. A reasoning model can take several minutes to write the text.
+# timeout = "10m"
+#
+# [ai.anti_promo]
+# writer_model = "deepseek/deepseek-v4.1-flash-1017"
+# rewriter_model = "deepseek/deepseek-v4.1-flash-1017"
+# The models' thinking step: "off", "on", "low", "medium", "high", or "model"
+# to leave it to the model. Without thinking the writer stops well short of the
+# word target; fully on, it is slow and sometimes returns nothing.
+# writer_reasoning = "low"
+# rewriter_reasoning = "off"
+# target_words = 5000
+
+# Team alerts, e.g. a scheduled campaign held back because its anti-promo text
+# failed. Posted to a Pumble channel through an incoming webhook. Set the URL
+# as an environment variable: LISTMONK_alerts__pumble_webhook_url, or
+# PUMBLE_LOGS_WEBHOOK_URL as in the team's other apps. Without one, alerts are
+# only logged.
+# [alerts]
+# pumble_webhook_url = ""
+# prefix = "[listmonk production]"

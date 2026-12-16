@@ -14,6 +14,7 @@ func TestAddFeedbackID(t *testing.T) {
 	tests := []struct {
 		name   string
 		campID int
+		tag    string
 		custom map[string]string
 		want   []string
 	}{
@@ -22,6 +23,8 @@ func TestAddFeedbackID(t *testing.T) {
 		{name: "keeps campaign header in any case", campID: 183, custom: map[string]string{"feedback-id": "series:kvsocial"}, want: []string{"series:kvsocial"}},
 		{name: "replaces an empty campaign header", campID: 183, custom: map[string]string{"Feedback-ID": " "}, want: []string{"c183:kvsocial"}},
 		{name: "skips messages without a campaign", campID: 0, want: nil},
+		{name: "adds an A/B tag", campID: 183, tag: "ap1", want: []string{"c183:ap1:kvsocial"}},
+		{name: "keeps campaign header over a tag", campID: 183, tag: "ap0", custom: map[string]string{"Feedback-ID": "x:kvsocial"}, want: []string{"x:kvsocial"}},
 	}
 
 	for _, tc := range tests {
@@ -32,7 +35,7 @@ func TestAddFeedbackID(t *testing.T) {
 				h.Add(k, v)
 			}
 
-			addFeedbackID(h, tc.campID)
+			addFeedbackID(h, tc.campID, tc.tag)
 
 			got := h.Values("Feedback-ID")
 			if len(got) != len(tc.want) {

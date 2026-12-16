@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
+	"github.com/knadh/listmonk/internal/antipromo"
 	"github.com/knadh/listmonk/models"
 )
 
@@ -47,6 +48,11 @@ func (m *CampaignMessage) render() error {
 		return err
 	}
 	m.body = out.Bytes()
+
+	// Add the hidden Gmail anti-promo text, if the campaign has it.
+	if m.hasAntiPromo() {
+		m.body = antipromo.Inject(m.body, m.Campaign.AntiPromoHTML)
+	}
 
 	// Is there an alt body?
 	if m.Campaign.ContentType != models.CampaignContentTypePlain && m.Campaign.AltBody.Valid {
@@ -104,4 +110,28 @@ func (m *CampaignMessage) AltBody() []byte {
 	out := make([]byte, len(m.altBody))
 	copy(out, m.altBody)
 	return out
+}
+
+// hasAntiPromo reports whether this message gets the hidden anti-promo text:
+// the campaign has it switched on with a generated text, is not plain text,
+// and, in an A/B test, the subscriber is in the half that gets it.
+func (m *CampaignMessage) hasAntiPromo() bool {
+	c := m.Campaign
+	if !c.AntiPromo || c.AntiPromoHTML == "" || c.ContentType == models.CampaignContentTypePlain {
+		return false
+	}
+	return !c.AntiPromoAB || models.AntiPromoVariant(c.ID, m.Subscriber.ID)
+}
+
+// feedbackIDTag labels the two halves of an anti-promo A/B test in the
+// Feedback-ID header, so Postmaster can report their spam rates separately.
+func (m *CampaignMessage) feedbackIDTag() string {
+	c := m.Campaign
+	if !c.AntiPromo || !c.AntiPromoAB || c.AntiPromoHTML == "" {
+		return ""
+	}
+	if m.hasAntiPromo() {
+		return "ap1"
+	}
+	return "ap0"
 }

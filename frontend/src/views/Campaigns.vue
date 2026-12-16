@@ -105,6 +105,13 @@
         <p class="is-size-7 has-text-grey mb-1" data-cy="recipient-estimate">
           {{ $t('campaigns.recipientEstimate', { num: $utils.formatNumber(props.row.startedAt ? props.row.toSend : props.row.estRecipients) }) }}
         </p>
+        <p v-if="props.row.antiPromo" class="is-size-7 mb-1" data-cy="anti-promo-label"
+          :class="props.row.antiPromoStatus === 'failed' && !props.row.startedAt ? 'has-text-danger' : 'has-text-grey'">
+          {{ props.row.antiPromoAb ? $t('campaigns.antiPromoShortAB') : $t('campaigns.antiPromoShort') }}
+          <template v-if="antiPromoListState(props.row)">
+            · {{ antiPromoListState(props.row) }}
+          </template>
+        </p>
         <p v-if="props.row.excludeUnengaged > 0" class="is-size-7 has-text-grey mb-1">
           {{ $t('campaigns.excludeUnengagedShort', { num: props.row.excludeUnengaged }) }}
         </p>
@@ -219,7 +226,7 @@
           <!-- start / pause / resume / scheduled -->
           <template v-if="$can('campaigns:send')">
             <a v-if="canStart(props.row)" href="#"
-              @click.prevent="$utils.confirm(null, () => changeCampaignStatus(props.row, 'running'))"
+              @click.prevent="$utils.confirm(startConfirmMsg(props.row), () => changeCampaignStatus(props.row, 'running'))"
               data-cy="btn-start" :aria-label="$t('campaigns.start')">
               <b-tooltip :label="$t('campaigns.start')" type="is-dark">
                 <b-icon icon="rocket-launch-outline" size="is-small" />
@@ -560,11 +567,32 @@ export default Vue.extend({
     },
 
     changeCampaignStatus(c, status) {
-      this.$api.changeCampaignStatus(c.id, status).then(() => {
-        this.$utils.toast(this.$t('campaigns.statusChanged', { name: c.name, status }));
+      this.$api.changeCampaignStatus(c.id, status).then((d) => {
+        if (status === 'running' && d.status === 'scheduled' && c.antiPromo) {
+          this.$utils.toast(this.$t('campaigns.antiPromoStartsWhenReady', { name: c.name }));
+        } else {
+          this.$utils.toast(this.$t('campaigns.statusChanged', { name: c.name, status }));
+        }
         this.getCampaigns();
         this.pollStats();
       });
+    },
+
+    // The anti-promo text's state for the list, while it matters (before sending).
+    antiPromoListState(c) {
+      if (c.startedAt) {
+        return '';
+      }
+      return {
+        pending: this.$t('campaigns.antiPromoListGenerating'),
+        running: this.$t('campaigns.antiPromoListGenerating'),
+        failed: this.$t('campaigns.antiPromoListFailed'),
+        '': this.$t('campaigns.antiPromoListNone'),
+      }[c.antiPromoStatus] || '';
+    },
+
+    startConfirmMsg(c) {
+      return c.antiPromo && c.antiPromoStatus !== 'ready' ? this.$t('campaigns.antiPromoConfirmStart') : null;
     },
 
     async cloneCampaign(name, c) {
@@ -593,6 +621,8 @@ export default Vue.extend({
         messenger: c.messenger,
         daily_limit: c.dailyLimit,
         exclude_unengaged: c.excludeUnengaged,
+        anti_promo: c.antiPromo,
+        anti_promo_ab: c.antiPromoAb,
         tags: c.tags,
         template_id: c.templateId,
         body,

@@ -87,11 +87,29 @@ type Queries struct {
 	ExportCampaignViews          *sqlx.Stmt `query:"export-campaign-views"`
 	ExportCampaignLinkClicks     *sqlx.Stmt `query:"export-campaign-link-clicks"`
 
-	NextCampaigns            *sqlx.Stmt `query:"next-campaigns"`
-	ClaimCampaignRecipient   *sqlx.Stmt `query:"claim-campaign-recipient"`
-	NextCampaignSubscribers  *sqlx.Stmt `query:"next-campaign-subscribers"`
-	GetRecipientEstimate     *sqlx.Stmt `query:"get-recipient-estimate"`
-	GetUnengagedEstimate     *sqlx.Stmt `query:"get-unengaged-estimate"`
+	NextCampaigns           *sqlx.Stmt `query:"next-campaigns"`
+	ClaimCampaignRecipient  *sqlx.Stmt `query:"claim-campaign-recipient"`
+	NextCampaignSubscribers *sqlx.Stmt `query:"next-campaign-subscribers"`
+	GetRecipientEstimate    *sqlx.Stmt `query:"get-recipient-estimate"`
+	GetUnengagedEstimate    *sqlx.Stmt `query:"get-unengaged-estimate"`
+
+	// Gmail anti-promo text.
+	GetAntiPromo         *sqlx.Stmt `query:"get-anti-promo"`
+	QueueAntiPromo       *sqlx.Stmt `query:"queue-anti-promo"`
+	SetAntiPromoStatus   *sqlx.Stmt `query:"set-anti-promo-status"`
+	SetAntiPromoProgress *sqlx.Stmt `query:"set-anti-promo-progress"`
+	SetCampaignSendNow   *sqlx.Stmt `query:"set-campaign-send-now"`
+	SaveAntiPromo        *sqlx.Stmt `query:"save-anti-promo"`
+	GetAntiPromoABStats  *sqlx.Stmt `query:"get-anti-promo-ab-stats"`
+
+	// Generic background job queue.
+	EnqueueJob               *sqlx.Stmt `query:"enqueue-job"`
+	ClaimJob                 *sqlx.Stmt `query:"claim-job"`
+	FinishJob                *sqlx.Stmt `query:"finish-job"`
+	RetryJob                 *sqlx.Stmt `query:"retry-job"`
+	ReleaseJob               *sqlx.Stmt `query:"release-job"`
+	FailJob                  *sqlx.Stmt `query:"fail-job"`
+	DeleteOldJobs            *sqlx.Stmt `query:"delete-old-jobs"`
 	GetOneCampaignSubscriber *sqlx.Stmt `query:"get-one-campaign-subscriber"`
 	UpdateCampaign           *sqlx.Stmt `query:"update-campaign"`
 	UpdateCampaignStatus     *sqlx.Stmt `query:"update-campaign-status"`

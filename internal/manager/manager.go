@@ -540,7 +540,7 @@ func (m *Manager) worker() {
 
 			// Label the message for Gmail's spam feedback loop, unless the
 			// campaign sets its own Feedback-ID header.
-			addFeedbackID(h, msg.Campaign.ID)
+			addFeedbackID(h, msg.Campaign.ID, msg.feedbackIDTag())
 
 			// Set the headers.
 			out.Headers = h

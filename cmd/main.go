@@ -15,6 +15,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/v2"
+	"github.com/knadh/listmonk/internal/alerts"
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/knadh/listmonk/internal/bounce"
 	"github.com/knadh/listmonk/internal/buflog"
@@ -22,6 +23,7 @@ import (
 	"github.com/knadh/listmonk/internal/core"
 	"github.com/knadh/listmonk/internal/events"
 	"github.com/knadh/listmonk/internal/i18n"
+	"github.com/knadh/listmonk/internal/jobs"
 	"github.com/knadh/listmonk/internal/manager"
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/internal/messenger/email"
@@ -52,6 +54,9 @@ type App struct {
 	events     *events.Events
 	log        *log.Logger
 	bufLog     *buflog.BufLog
+	jobs       *jobs.Queue
+	alerts     alerts.Alerter
+	antiPromo  antiPromo
 
 	about         about
 	fnOptinNotify func(models.Subscriber, []int) (int, error)
@@ -300,6 +305,11 @@ func main() {
 		needsUserSetup: !hasUsers,
 	}
 
+	// Start the background job queue (Gmail anti-promo text, etc.).
+	app.alerts = initAlerts(ko)
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	app.jobs = initJobs(jobsCtx, app, ko)
+
 	// Star the update checker.
 	if ko.Bool("app.check_updates") {
 		go app.checkUpdates(versionString, time.Hour*24)
@@ -320,6 +330,11 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 		defer cancel()
 		srv.Shutdown(ctx)
+
+		// Stop the background jobs. An interrupted job is put back in the queue
+		// and picked up again after the restart.
+		stopJobs()
+		app.jobs.Wait(5 * time.Second)
 
 		// Close the campaign manager.
 		mgr.Close()

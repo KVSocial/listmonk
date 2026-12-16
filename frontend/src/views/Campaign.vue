@@ -267,6 +267,130 @@
         </section>
       </b-tab-item><!-- attribs -->
 
+      <b-tab-item :label="$t('campaigns.antiPromo')" icon="email-outline" value="antipromo" :disabled="isNew">
+        <section class="wrap anti-promo" data-cy="anti-promo">
+          <div class="columns">
+            <div class="column is-6">
+              <b-field class="mb-2">
+                <b-switch v-model="form.antiPromo" :disabled="!canEdit || hasStarted || isPlainText"
+                  name="anti_promo" data-cy="anti-promo-on">
+                  <strong>{{ $t('campaigns.antiPromoEnable') }}</strong>
+                </b-switch>
+              </b-field>
+              <p class="help mb-4">{{ $t('campaigns.antiPromoHelp') }}</p>
+
+              <b-field class="mb-2">
+                <b-switch v-model="form.antiPromoAb" :disabled="!canEdit || hasStarted || !form.antiPromo"
+                  name="anti_promo_ab" data-cy="anti-promo-ab">
+                  <strong>{{ $t('campaigns.antiPromoAB') }}</strong>
+                </b-switch>
+              </b-field>
+              <p class="help mb-4">{{ $t('campaigns.antiPromoABHelp') }}</p>
+
+              <b-message v-if="isPlainText" type="is-info" size="is-small">
+                {{ $t('campaigns.antiPromoPlain') }}
+              </b-message>
+              <b-message v-else-if="antiPromoUnsaved" type="is-info" size="is-small">
+                {{ $t('campaigns.antiPromoSaveFirst') }}
+              </b-message>
+              <b-message type="is-warning" size="is-small">
+                {{ $t('campaigns.antiPromoRisk') }}
+                <a href="https://support.google.com/mail/answer/81126" target="_blank" rel="noopener noreferrer">
+                  {{ $t('campaigns.antiPromoRiskLink') }}</a>
+              </b-message>
+            </div>
+
+            <div class="column is-6">
+              <div class="box">
+                <h3 class="title is-size-6 mb-3">{{ $t('campaigns.antiPromoText') }}</h3>
+
+                <b-message v-if="antiPromo && !antiPromo.configured" type="is-danger" size="is-small">
+                  {{ $t('campaigns.antiPromoNotConfigured') }}
+                </b-message>
+
+                <p class="mb-2">
+                  <b-tag :type="antiPromoStatusType" data-cy="anti-promo-status">
+                    {{ $t(`campaigns.antiPromoStatus.${antiPromoStatus}`) }}
+                  </b-tag>
+                  <span v-if="antiPromo && antiPromo.generatedAt" class="is-size-7 has-text-grey ml-2">
+                    {{ $t('campaigns.antiPromoGeneratedAt', { date: $utils.niceDate(antiPromo.generatedAt, true) }) }}
+                  </span>
+                </p>
+
+                <div v-if="antiPromoBusy" class="mb-2" data-cy="anti-promo-progress">
+                  <p class="is-size-7">{{ antiPromoProgressText }}</p>
+                  <p class="is-size-7 has-text-grey">{{ $t('campaigns.antiPromoBusy') }}</p>
+                </div>
+                <b-message v-if="antiPromo && antiPromo.held" :type="antiPromoStatus === 'failed' ? 'is-danger' : 'is-info'"
+                  size="is-small" data-cy="anti-promo-held">
+                  {{ antiPromoStatus === 'failed' ? $t('campaigns.antiPromoHeldFailed') : $t('campaigns.antiPromoHeld') }}
+                </b-message>
+                <b-message v-if="antiPromo && antiPromo.error" :type="antiPromoStatus === 'failed' ? 'is-danger' : 'is-warning'"
+                  size="is-small">
+                  {{ antiPromo.error }}
+                </b-message>
+                <b-message v-if="antiPromo && antiPromo.stale" type="is-warning" size="is-small">
+                  {{ $t('campaigns.antiPromoStale') }}
+                </b-message>
+
+                <ul v-if="antiPromoStats" class="is-size-7 mb-3">
+                  <li v-for="(line, i) in antiPromoStatLines" :key="i" :class="{ 'has-text-grey': i === 2 }">
+                    {{ line }}
+                  </li>
+                </ul>
+
+                <b-field grouped>
+                  <b-field v-if="canManage">
+                    <b-button type="is-primary" icon-left="refresh" :loading="antiPromoBusy"
+                      :disabled="!antiPromoCanGenerate" @click="onGenerateAntiPromo" data-cy="btn-anti-promo-generate">
+                      {{ antiPromo && antiPromo.html ? $t('campaigns.antiPromoRegenerate')
+                        : $t('campaigns.antiPromoGenerate') }}
+                    </b-button>
+                  </b-field>
+                  <b-field v-if="antiPromo && antiPromo.html">
+                    <b-button icon-left="file-find-outline" @click="isAntiPromoPreviewOpen = !isAntiPromoPreviewOpen">
+                      {{ isAntiPromoPreviewOpen ? $t('campaigns.antiPromoHide') : $t('campaigns.antiPromoShow') }}
+                    </b-button>
+                  </b-field>
+                </b-field>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="antiPromo && antiPromo.ab && antiPromo.ab.length" class="mb-5" data-cy="anti-promo-ab-results">
+            <h3 class="title is-size-6">{{ $t('campaigns.antiPromoABResults') }}</h3>
+            <b-table :data="antiPromo.ab" narrowed>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABHalf')">
+                {{ props.row.withText ? $t('campaigns.antiPromoABWith') : $t('campaigns.antiPromoABWithout') }}
+              </b-table-column>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABDelivered')" numeric>
+                {{ $utils.formatNumber(props.row.delivered) }}
+              </b-table-column>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABOpens')" numeric>
+                {{ $utils.formatNumber(props.row.opens) }} <span class="has-text-grey">{{ abRate(props.row, 'opens') }}</span>
+              </b-table-column>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABClicks')" numeric>
+                {{ $utils.formatNumber(props.row.clicks) }} <span class="has-text-grey">{{ abRate(props.row, 'clicks') }}</span>
+              </b-table-column>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABBounces')" numeric>
+                {{ $utils.formatNumber(props.row.bounces) }} <span class="has-text-grey">{{ abRate(props.row, 'bounces') }}</span>
+              </b-table-column>
+              <b-table-column v-slot="props" :label="$t('campaigns.antiPromoABComplaints')" numeric>
+                {{ $utils.formatNumber(props.row.complaints) }}
+                <span class="has-text-grey">{{ abRate(props.row, 'complaints') }}</span>
+              </b-table-column>
+            </b-table>
+            <p class="help">{{ $t('campaigns.antiPromoABResultsHelp', { id: data.id }) }}</p>
+          </div>
+
+          <div v-if="isAntiPromoPreviewOpen && antiPromo && antiPromo.html" class="box anti-promo-preview content"
+            data-cy="anti-promo-preview">
+            <!-- The server keeps only <p>, <br>, <strong>, <b>, <em> and <i> with no attributes. -->
+            <div v-html="antiPromo.html" />
+          </div>
+        </section>
+      </b-tab-item><!-- antipromo -->
+
       <b-tab-item :label="$t('campaigns.archive')" icon="newspaper-variant-outline" value="archive" :disabled="isNew">
         <section class="wrap">
           <div class="columns">
@@ -433,7 +557,14 @@ export default Vue.extend({
         dailyLimit: 0,
         excludeUnengagedOn: false,
         excludeUnengaged: 2,
+        antiPromo: false,
+        antiPromoAb: false,
       },
+
+      // Gmail anti-promo text: status, text and A/B results from the API.
+      antiPromo: null,
+      antiPromoTimer: null,
+      isAntiPromoPreviewOpen: false,
 
       // Approximate recipient count for the selected lists.
       estRecipients: null,
@@ -487,7 +618,46 @@ export default Vue.extend({
         || this.data.contentType !== this.form.content.contentType;
     },
 
+    // Fetches the anti-promo status, and keeps polling while it is being generated.
+    getAntiPromo() {
+      clearTimeout(this.antiPromoTimer);
+      if (!this.data.id) {
+        return;
+      }
+      this.$api.getCampaignAntiPromo(this.data.id).then((data) => {
+        this.antiPromo = data;
+        if (this.antiPromoBusy) {
+          this.antiPromoTimer = setTimeout(() => this.getAntiPromo(), 4000);
+        }
+      }).catch(() => { /* The API interceptor reports the error. */ });
+    },
+
+    onGenerateAntiPromo() {
+      const run = () => this.$api.generateCampaignAntiPromo(this.data.id).then((data) => {
+        this.antiPromo = data;
+        this.getAntiPromo();
+      });
+
+      if (this.antiPromo && this.antiPromo.html) {
+        this.$utils.confirm(this.$t('campaigns.antiPromoConfirmRegenerate'), run);
+        return;
+      }
+      run();
+    },
+
+    // Share of delivered messages, e.g. "(12.5%)", or "" with no deliveries.
+    abRate(row, key) {
+      if (!row.delivered) {
+        return '';
+      }
+      return `(${((row[key] / row.delivered) * 100).toFixed(1)}%)`;
+    },
+
     onTab(tab) {
+      if (tab === 'antipromo') {
+        this.getAntiPromo();
+      }
+
       if (tab === 'content' && window.tinymce && window.tinymce.editors.length > 0) {
         this.$nextTick(() => {
           window.tinymce.editors[0].focus();
@@ -604,6 +774,7 @@ export default Vue.extend({
         altbody: this.form.content.contentType !== 'plain' ? this.form.altbody : null,
         subscribers: this.form.testEmails,
         media: this.form.media.map((m) => m.id),
+        anti_promo: this.form.antiPromo,
       };
 
       this.$api.testCampaign(data).then(() => {
@@ -629,6 +800,8 @@ export default Vue.extend({
         media: this.form.media.map((m) => m.id),
         daily_limit: Number(this.form.dailyLimit) || 0,
         exclude_unengaged: this.form.excludeUnengagedOn ? this.excludeUnengagedN : 0,
+        anti_promo: this.form.antiPromo,
+        anti_promo_ab: this.form.antiPromo && this.form.antiPromoAb,
       };
 
       this.$api.createCampaign(data).then((d) => {
@@ -661,6 +834,8 @@ export default Vue.extend({
         media: this.form.media.map((m) => m.id),
         daily_limit: Number(this.form.dailyLimit) || 0,
         exclude_unengaged: this.form.excludeUnengagedOn ? this.excludeUnengagedN : 0,
+        anti_promo: this.form.antiPromo,
+        anti_promo_ab: this.form.antiPromo && this.form.antiPromoAb,
       };
 
       let typMsg = 'globals.messages.updated';
@@ -708,8 +883,13 @@ export default Vue.extend({
         return;
       }
 
+      // Without a ready text, the campaign waits for it (and starting means
+      // starting as soon as it is ready).
+      const waitsForText = this.form.antiPromo && !this.isPlainText
+        && !(this.antiPromo && this.antiPromo.status === 'ready' && !this.antiPromo.stale && !this.isUnsaved);
+
       this.$utils.confirm(
-        null,
+        waitsForText && this.canStart ? this.$t('campaigns.antiPromoConfirmStart') : null,
         () => {
           // First save the campaign.
           this.updateCampaign().then(() => {
@@ -723,7 +903,12 @@ export default Vue.extend({
               return;
             }
 
-            this.$api.changeCampaignStatus(this.data.id, status).then(() => {
+            this.$api.changeCampaignStatus(this.data.id, status).then((d) => {
+              if (waitsForText) {
+                const msg = status === 'running' && d.status === 'scheduled'
+                  ? 'campaigns.antiPromoStartsWhenReady' : 'campaigns.antiPromoScheduledWaits';
+                this.$utils.toast(this.$t(msg, { name: d.name }));
+              }
               this.$router.push({ name: 'campaigns' });
             });
           });
@@ -752,6 +937,65 @@ export default Vue.extend({
     canEdit() {
       return this.isNew
         || this.data.status === 'draft' || this.data.status === 'scheduled' || this.data.status === 'paused';
+    },
+
+    isPlainText() {
+      return this.form.content.contentType === 'plain';
+    },
+
+    antiPromoStatus() {
+      return (this.antiPromo && this.antiPromo.status) || 'none';
+    },
+
+    antiPromoBusy() {
+      return this.antiPromoStatus === 'pending' || this.antiPromoStatus === 'running';
+    },
+
+    // What the generation is doing now, e.g. "Writing the text… 1m 40s".
+    antiPromoProgressText() {
+      if (!this.antiPromoBusy) {
+        return '';
+      }
+      if (this.antiPromoStatus === 'pending') {
+        return this.$t('campaigns.antiPromoProgress.pending');
+      }
+
+      const p = this.antiPromo.progress || {};
+      const secs = this.antiPromo.elapsedSeconds || 0;
+      const time = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
+      const step = ['rewriting', 'retrying'].includes(p.step) ? p.step : 'writing';
+      return this.$t(`campaigns.antiPromoProgress.${step}`, { done: p.done || 0, total: p.total || 0, time });
+    },
+
+    antiPromoStatusType() {
+      return {
+        ready: 'is-success', failed: 'is-danger', pending: 'is-warning', running: 'is-warning',
+      }[this.antiPromoStatus] || '';
+    },
+
+    antiPromoStats() {
+      const s = this.antiPromo && this.antiPromo.html ? this.antiPromo.stats : null;
+      return s && s.words ? s : null;
+    },
+
+    antiPromoStatLines() {
+      const s = this.antiPromoStats;
+      return [
+        `${this.$t('campaigns.antiPromoWords', { num: this.$utils.formatNumber(s.words) })} · ${Math.round(s.bytes / 1024)} KB`,
+        this.$t('campaigns.antiPromoRewritten', { rewritten: s.rewritten, flagged: s.flagged, remaining: s.remaining }),
+        `${s.writerModel} · ${s.rewriterModel} · ${Math.round(s.durationMs / 1000)}s`,
+      ];
+    },
+
+    // The text is generated from the saved campaign, so unsaved edits aren't used.
+    antiPromoUnsaved() {
+      return this.isUnsaved() || this.data.subject !== this.form.subject
+        || this.data.antiPromo !== this.form.antiPromo || this.data.antiPromoAb !== this.form.antiPromoAb;
+    },
+
+    antiPromoCanGenerate() {
+      return this.canEdit && !this.hasStarted && !this.isPlainText && !this.antiPromoBusy
+        && !!this.antiPromo && this.antiPromo.configured;
     },
 
     // A campaign's audience is frozen once it starts sending, so its lists are locked.
@@ -910,6 +1154,7 @@ export default Vue.extend({
         if (this.$route.hash !== '') {
           this.activeTab = this.$route.hash.replace('#', '');
         }
+        this.getAntiPromo();
       });
     } else {
       this.form.messenger = 'email';
@@ -926,6 +1171,7 @@ export default Vue.extend({
 
   beforeDestroy() {
     clearTimeout(this.estTimer);
+    clearTimeout(this.antiPromoTimer);
     this.$events.$off('campaign.update');
   },
 });
