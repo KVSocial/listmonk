@@ -211,7 +211,7 @@ func TestGenerate(t *testing.T) {
 	if len(ai.calls) != 3 {
 		t.Errorf("made %d AI calls, want 3", len(ai.calls))
 	}
-	if sys := ai.calls[0].Messages[0].Content; !strings.Contains(sys, "act now") || !strings.Contains(sys, "5000 words") {
+	if sys := ai.calls[0].Messages[0].Content; !strings.Contains(sys, "act now") || !strings.Contains(sys, "3000 words") {
 		t.Error("the writer prompt lacks the spam list or the word target")
 	}
 	if !strings.Contains(ai.calls[0].Messages[1].Content, "Gardening") {
@@ -278,5 +278,100 @@ func TestGenerateWritesAgainWithoutThinking(t *testing.T) {
 	if len(ai.calls) != 2 || ai.calls[0].MaxTokens != writerMaxTokens ||
 		ai.calls[1].Reasoning != llm.ReasoningOff || ai.calls[1].MaxTokens != 0 {
 		t.Fatalf("writer calls = %+v", ai.calls)
+	}
+}
+
+func TestSplitSentences(t *testing.T) {
+	in := "Rated 4.2 on draw.io, really. “It works.” Then   wait... Is it? Yes!"
+	want := []string{"Rated 4.2 on draw.io, really.", "“It works.”", "Then wait...", "Is it?", "Yes!"}
+	if got := splitSentences(in); !reflect.DeepEqual(got, want) {
+		t.Errorf("splitSentences = %q, want %q", got, want)
+	}
+	if got := splitSentences("  "); len(got) != 0 {
+		t.Errorf("splitSentences(blank) = %q", got)
+	}
+	if got := splitSentences("No end punctuation"); !reflect.DeepEqual(got, []string{"No end punctuation"}) {
+		t.Errorf("splitSentences(no end) = %q", got)
+	}
+}
+
+func TestReplaceSentences(t *testing.T) {
+	// Only the replaced sentence changes; spacing, quotes and numbers elsewhere stay.
+	in := "A 4.2 rating.  “We help businesses grow.” That line is free.\nExport to draw.io."
+	got, n := replaceSentences(in, map[int]string{2: "That line is plain.", 9: "out of range"})
+	want := "A 4.2 rating.  “We help businesses grow.” That line is plain.\nExport to draw.io."
+	if got != want || n != 1 {
+		t.Errorf("replaceSentences = %q, %d; want %q, 1", got, n, want)
+	}
+}
+
+func TestGenerateKeepsUntouchedSentences(t *testing.T) {
+	ai := &fakeAI{
+		essay:   essay("A 4.2 rating on draw.io.", "“It is free.” Keep “this” quote."),
+		replace: [][2]string{{"free", "easy"}},
+	}
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "<p>A 4.2 rating on draw.io. “It is easy.” Keep “this” quote.</p>"; !strings.Contains(res.HTML, want) {
+		t.Errorf("result = %.120q, want it to contain %q", res.HTML, want)
+	}
+}
+
+func TestDropBadParagraphs(t *testing.T) {
+	src := "What if a clone of you posted video every day? Picture your business showing up on YouTube " +
+		"every single day, with videos you never had to film. On Wednesday I'm going live to show you how " +
+		"to build one for your own brand. Save your seat here."
+	good := "<p>A daily video habit is hard to keep. What if a clone of you posted video every day? It depends on the script.</p>"
+	copied := "<p>Picture your business showing up on YouTube every single day, with videos you never had to film. " +
+		"On Wednesday I'm going live to show you how to build one for your own brand.</p>"
+	leaked := "<p>Writing without junk-filter triggers is a fun constraint.</p>"
+	leaked2 := "<p>I am supposed to steer clear of long dashes.</p>"
+	shortCopy := "<p>==> Save your seat here</p>"
+	halfCopy := "<p>On Wednesday I'm going live to show you how to build one, honestly.</p>"
+	shortOwn := "<p>Save the seat.</p>"
+
+	got, n := dropBadParagraphs(good+copied+leaked+"<br />"+leaked2+shortCopy+halfCopy+shortOwn+good, src)
+	if n != 5 || got != good+"<br />"+shortOwn+good {
+		t.Errorf("dropBadParagraphs = %q, %d; want only the good paragraphs, 5 dropped", got, n)
+	}
+	if got, n := dropBadParagraphs(good, src); n != 0 || got != good {
+		t.Errorf("dropBadParagraphs(good) = %q, %d", got, n)
+	}
+	// Text without paragraphs is checked as a whole.
+	if got, n := dropBadParagraphs("I am supposed to avoid words.", src); n != 1 || got != "" {
+		t.Errorf("dropBadParagraphs(no <p>) = %q, %d", got, n)
+	}
+}
+
+func TestGenerateDropsCopiedParagraphs(t *testing.T) {
+	body := "<p>Hey. I have been pruning my mailing list, not a dramatic purge, more like cleaning a closet " +
+		"and finding three jackets. Hit reply and type TalkMap and I will send you the link myself.</p>"
+	ai := &fakeAI{essay: "<p>Hey. I have been pruning my mailing list, not a dramatic purge, more like cleaning a " +
+		"closet and finding three jackets. Hit reply and type TalkMap and I will send you the link myself.</p>" +
+		essay("Lists are rooms.")}
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "TalkMap", Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.HTML, "pruning") || !strings.Contains(res.HTML, "Lists are rooms.") || res.Stats.Dropped != 1 {
+		t.Errorf("stats = %+v, html = %.100q", res.Stats, res.HTML)
+	}
+	if !strings.Contains(ai.calls[0].Messages[0].Content, "NEVER copy, quote or retell the input email") {
+		t.Error("the writer prompt lacks the rule against copying the email")
+	}
+}
+
+func TestGenerateWritesAgainWhenEverythingIsDropped(t *testing.T) {
+	// Every paragraph leaks the instructions, so nothing usable is left and the
+	// essay is written again without thinking (and fails here, as the fake
+	// writer always returns the same text).
+	ai := &fakeAI{essay: "<p>I am supposed to steer clear of the word list. " + strings.Repeat("Soil words. ", 300) + "</p>"}
+	if _, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening"}); !errors.Is(err, errTooShort) {
+		t.Errorf("err = %v, want errTooShort", err)
+	}
+	if len(ai.calls) != 2 || ai.calls[1].Reasoning != llm.ReasoningOff {
+		t.Errorf("writer calls = %d, want a second one without thinking", len(ai.calls))
 	}
 }
