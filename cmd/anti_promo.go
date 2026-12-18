@@ -99,9 +99,10 @@ func (a *App) runAntiPromoJob(ctx context.Context, j jobs.Job) error {
 		},
 	})
 	if err != nil {
-		// Errors such as a bad key or an unknown model won't fix themselves.
+		// Errors such as a bad key, an unknown model or a disclaimer too long
+		// for the word limit won't fix themselves.
 		var se *llm.StatusError
-		if errors.As(err, &se) && !se.Temporary() {
+		if (errors.As(err, &se) && !se.Temporary()) || errors.Is(err, antipromo.ErrNoRoom) {
 			return jobs.Permanent(err)
 		}
 		return err

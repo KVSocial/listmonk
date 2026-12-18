@@ -11,6 +11,9 @@
 //     A rewrite is used only when it contains no listed phrase.
 //  5. Apply: the clean rewrites replace the original sentences.
 //
+// The whole text, disclaimer included, is kept to 130% of TargetWords (see
+// length.go): the essay is cut to what the disclaimer leaves.
+//
 // The result is simple HTML (<p>, <br />) that the campaign manager adds to
 // each email inside a hidden <div> (see Inject).
 package antipromo
@@ -97,7 +100,8 @@ type Config struct {
 	WriterModel   string
 	RewriterModel string
 
-	// TargetWords is how many words the writer is asked for.
+	// TargetWords is about how many words the writer is asked for. The
+	// whole text, disclaimer included, is kept to 130% of it.
 	TargetWords int
 
 	// MaxRewrites caps how many flagged sentences are rewritten, and
@@ -179,6 +183,10 @@ type Stats struct {
 	// Dropped counts the paragraphs removed from the essay because they
 	// copied the campaign's email or mentioned the writing instructions.
 	Dropped int `json:"dropped,omitempty"`
+
+	// Trimmed counts the words cut from the end of the essay to keep the
+	// whole text, disclaimer included, within 130% of the target.
+	Trimmed int `json:"trimmed,omitempty"`
 }
 
 // Result is a generated text.
@@ -239,24 +247,34 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 	start := time.Now()
 	st := Stats{WriterModel: g.cfg.WriterModel, RewriterModel: g.cfg.RewriterModel}
 
+	// The disclaimer is expanded first: the essay gets the part of the word
+	// limit that it leaves.
+	disc, err := g.disclaimer()
+	if err != nil {
+		return Result{}, err
+	}
+	budget := g.maxWords() - countWords(disc)
+	if budget < minWords {
+		return Result{}, fmt.Errorf("%w: it has %d words, which leaves %d of the %d-word limit (130%% of target_words) for the essay and at least %d are needed; raise target_words or shorten the disclaimer",
+			ErrNoRoom, countWords(disc), budget, g.maxWords(), minWords)
+	}
+
 	// 1. Write the essay.
 	in.progress(Progress{Step: StepWriting})
-	text, err := g.write(ctx, in, &st)
+	essay, err := g.write(ctx, in, budget, &st)
 	if err != nil {
 		return Result{}, err
 	}
 
-	// 2. Add the disclaimer.
-	if d := strings.TrimSpace(g.cfg.Disclaimer); d != "-" && d != "" {
-		spun, err := Spin(d, g.intn)
-		if err != nil {
-			return Result{}, fmt.Errorf("error expanding the disclaimer: %w", err)
-		}
-		text += "\n" + sanitize(spun)
+	// 2. Add the disclaimer. Its tokens are kept apart from the essay's so a
+	// longer rewrite can be cut from the essay only.
+	tokens := tokenize(essay)
+	nEssay := len(tokens)
+	if disc != "" {
+		tokens = append(append(tokens, token{text: "\n"}), tokenize(disc)...)
 	}
 
 	// 3. Flag sentences that contain spam phrases.
-	tokens := tokenize(text)
 	flagged := g.flag(tokens)
 	st.Flagged = len(flagged)
 	if len(flagged) > g.cfg.MaxRewrites {
@@ -269,20 +287,71 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		st.Rewritten = apply(tokens, flagged)
-		text = join(tokens)
+
+		// flag visits tokens in order. Accept each section independently so
+		// an unusable rewrite doesn't discard good edits in the other one.
+		split := 0
+		for split < len(flagged) && flagged[split].Token < nEssay {
+			split++
+		}
+		if n := apply(tokens, flagged[split:]); n > 0 {
+			candidate := join(tokens[nEssay+1:])
+			if room := g.maxWords() - countWords(candidate); room >= minWords {
+				disc, budget = candidate, room
+				st.Rewritten += n
+			}
+		}
+		if n := apply(tokens, flagged[:split]); n > 0 {
+			if candidate := join(tokens[:nEssay]); countWords(candidate) >= minWords {
+				essay = candidate
+				st.Rewritten += n
+			}
+		}
+
+		// Either section can grow. Keep the disclaimer intact.
+		var cut int
+		essay, cut = capWords(essay, budget)
+		st.Trimmed += cut
+		if cut > 0 {
+			g.log.Printf("cut %d more words from the anti-promo essay after rewrites", cut)
+		}
+	}
+	if n := countWords(essay); n < minWords {
+		return Result{}, fmt.Errorf("%w: %d words after rewriting", errTooShort, n)
+	}
+	text := essay
+	if disc != "" {
+		text += "\n" + disc
 	}
 
 	st.Remaining = len(g.flag(tokenize(text)))
 	st.Words = countWords(text)
+	if st.Words > g.maxWords() {
+		return Result{}, fmt.Errorf("anti-promo text exceeds the %d-word limit after rewriting (%d words)", g.maxWords(), st.Words)
+	}
 	st.Bytes = len(text)
 	st.DurationMS = time.Since(start).Milliseconds()
 
 	return Result{HTML: text, Stats: st}, nil
 }
 
-// write asks the writer model for the essay and returns it as clean HTML.
-func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, error) {
+// disclaimer returns the disclaimer, expanded and as clean HTML, or "" when
+// there is none.
+func (g *Generator) disclaimer() (string, error) {
+	d := strings.TrimSpace(g.cfg.Disclaimer)
+	if d == "-" || d == "" {
+		return "", nil
+	}
+	spun, err := Spin(d, g.intn)
+	if err != nil {
+		return "", fmt.Errorf("error expanding the disclaimer: %w", err)
+	}
+	return sanitize(spun), nil
+}
+
+// write asks the writer model for an essay of at most budget words and
+// returns it as clean HTML.
+func (g *Generator) write(ctx context.Context, in Input, budget int, st *Stats) (string, error) {
 	src := strings.TrimSpace(in.Subject + "\n\n" + toText(in.Body))
 	if src == "" {
 		return "", errors.New("the campaign has no subject or content to write about")
@@ -292,7 +361,8 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 	}
 
 	sys := strings.NewReplacer(
-		"{{WORDS}}", strconv.Itoa(g.cfg.TargetWords),
+		"{{WORDS}}", strconv.Itoa(min(g.cfg.TargetWords, budget)),
+		"{{MAX_WORDS}}", strconv.Itoa(budget),
 		"{{SPAM_WORDS}}", strings.Join(g.scan.Phrases(), "\n"),
 	).Replace(writerPromptTxt)
 
@@ -308,7 +378,7 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 		req.MaxTokens = writerMaxTokens
 	}
 
-	text, err := g.writeOnce(ctx, req, src, st)
+	text, err := g.writeOnce(ctx, req, src, budget, st)
 
 	// A thinking model sometimes thinks until its output runs out and writes
 	// nothing. Writing again without thinking is fast and reliable, though
@@ -317,7 +387,7 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 		(errors.Is(err, llm.ErrEmptyReply) || errors.Is(err, errTooShort)) {
 		g.log.Printf("the writer returned no usable text (%v); writing it again without thinking", err)
 		req.Reasoning, req.MaxTokens = llm.ReasoningOff, 0
-		text, err = g.writeOnce(ctx, req, src, st)
+		text, err = g.writeOnce(ctx, req, src, budget, st)
 		if err == nil {
 			st.WriterNoThinking = true
 		}
@@ -327,9 +397,10 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 
 var errTooShort = errors.New("the writer's text is too short")
 
-// writeOnce asks the writer for the essay once, and drops the paragraphs that
-// copy the campaign's email (src) or talk about the instructions.
-func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, st *Stats) (string, error) {
+// writeOnce asks the writer for the essay once, drops the paragraphs that
+// copy the campaign's email (src) or talk about the instructions, and cuts an
+// essay longer than budget words.
+func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, budget int, st *Stats) (string, error) {
 	out, err := g.ai.Chat(ctx, req)
 	if err != nil {
 		return "", fmt.Errorf("error writing the text: %w", err)
@@ -342,6 +413,16 @@ func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, 
 	}
 	if n := countWords(text); n < minWords {
 		return "", fmt.Errorf("%w: %d words", errTooShort, n)
+	}
+
+	text, st.Trimmed = capWords(text, budget)
+	if st.Trimmed > 0 {
+		g.log.Printf("cut %d words from the end of the anti-promo essay, which was longer than %d words", st.Trimmed, budget)
+	}
+	// The cut keeps at least keepPct percent of the budget, so this only
+	// fails when the budget itself is too small.
+	if n := countWords(text); n < minWords {
+		return "", fmt.Errorf("%w: %d words after cutting it to length", errTooShort, n)
 	}
 	return text, nil
 }
