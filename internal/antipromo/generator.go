@@ -179,6 +179,10 @@ type Stats struct {
 	// Dropped counts the paragraphs removed from the essay because they
 	// copied the campaign's email or mentioned the writing instructions.
 	Dropped int `json:"dropped,omitempty"`
+
+	// Trimmed counts the words cut from the end of an essay that was much
+	// longer than asked for.
+	Trimmed int `json:"trimmed,omitempty"`
 }
 
 // Result is a generated text.
@@ -293,6 +297,7 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 
 	sys := strings.NewReplacer(
 		"{{WORDS}}", strconv.Itoa(g.cfg.TargetWords),
+		"{{MAX_WORDS}}", strconv.Itoa(g.maxWords()),
 		"{{SPAM_WORDS}}", strings.Join(g.scan.Phrases(), "\n"),
 	).Replace(writerPromptTxt)
 
@@ -327,8 +332,9 @@ func (g *Generator) write(ctx context.Context, in Input, st *Stats) (string, err
 
 var errTooShort = errors.New("the writer's text is too short")
 
-// writeOnce asks the writer for the essay once, and drops the paragraphs that
-// copy the campaign's email (src) or talk about the instructions.
+// writeOnce asks the writer for the essay once, drops the paragraphs that
+// copy the campaign's email (src) or talk about the instructions, and cuts an
+// essay that is much longer than asked for.
 func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, st *Stats) (string, error) {
 	out, err := g.ai.Chat(ctx, req)
 	if err != nil {
@@ -342,6 +348,11 @@ func (g *Generator) writeOnce(ctx context.Context, req llm.Request, src string, 
 	}
 	if n := countWords(text); n < minWords {
 		return "", fmt.Errorf("%w: %d words", errTooShort, n)
+	}
+
+	text, st.Trimmed = capWords(text, g.maxWords())
+	if st.Trimmed > 0 {
+		g.log.Printf("cut %d words from the end of the anti-promo text, which was longer than %d words", st.Trimmed, g.maxWords())
 	}
 	return text, nil
 }

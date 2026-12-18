@@ -375,3 +375,42 @@ func TestGenerateWritesAgainWhenEverythingIsDropped(t *testing.T) {
 		t.Errorf("writer calls = %d, want a second one without thinking", len(ai.calls))
 	}
 }
+
+func TestCapWords(t *testing.T) {
+	p := func(n int) string { return "<p>" + strings.TrimSpace(strings.Repeat("word ", n)) + ".</p>" }
+	for _, c := range []struct {
+		name, in string
+		max      int
+		want     string
+		wantCut  int
+	}{
+		{"short enough", p(10) + p(10), 25, p(10) + p(10), 0},
+		{"cut at a paragraph", p(10) + p(10) + p(10), 25, p(10) + p(10), 10},
+		{"keeps the first paragraph", p(30) + p(10), 25, p(30), 10},
+		{"no paragraphs: cut at a sentence", "One two three. Four five six. Seven eight nine.", 7, "One two three. Four five six.", 3},
+	} {
+		got, cut := capWords(c.in, c.max)
+		if got != c.want || cut != c.wantCut {
+			t.Errorf("%s: got %q, %d cut; want %q, %d", c.name, got, cut, c.want, c.wantCut)
+		}
+	}
+}
+
+func TestGenerateCutsLongEssay(t *testing.T) {
+	// The target is 3,000 words, so anything over 3,900 is cut.
+	para := "<p>" + strings.Repeat("Plain words about gardens and soil. ", 100) + "</p>" // 600 words
+	ai := &fakeAI{essay: strings.Repeat(para, 10)}                                       // 6,000 words
+	res, err := testGenerator(ai).Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stats.Trimmed != 2400 {
+		t.Errorf("trimmed = %d, want 2400 (4 of 10 paragraphs)", res.Stats.Trimmed)
+	}
+	if n := strings.Count(res.HTML, "gardens"); n != 600 {
+		t.Errorf("essay sentences kept = %d, want 600 (6 paragraphs)", n)
+	}
+	if sys := ai.calls[0].Messages[0].Content; !strings.Contains(sys, "about 3000 words, and no more than 3900") {
+		t.Errorf("the writer prompt does not ask for at most 3900 words: %.200q", sys)
+	}
+}

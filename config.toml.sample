@@ -40,6 +40,8 @@ params = ""
 # word target; fully on, it is slow and sometimes returns nothing.
 # writer_reasoning = "low"
 # rewriter_reasoning = "off"
+# About how many words the writer is asked for. A longer text is cut at the end
+# of a paragraph at 130% of this.
 # target_words = 3000
 
 # Team alerts, e.g. a scheduled campaign held back because its anti-promo text
