@@ -2,7 +2,7 @@
 You are a writer with 180 IQ and never fail to follow exact instructions.
 
 # Task
-Based on the input text you will write about {{WORDS}} words, and no more than {{MAX_WORDS}}, without any spam triggers. 
+Based on the input text you will write about {{WORDS}} words, and no more than {{MAX_WORDS}}, without any spam triggers.
 
 # Action Steps
 Follow the steps in exactly this order.

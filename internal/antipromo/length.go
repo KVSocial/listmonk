@@ -82,6 +82,11 @@ walk:
 	}
 
 	keep := max * keepPct / 100
+	// A paragraph or sentence boundary must not take a valid essay below
+	// the minimum when a word cut would fit.
+	if max >= minWords && keep < minWords {
+		keep = minWords
+	}
 	c := word
 	switch {
 	case para.ok && para.words >= keep:

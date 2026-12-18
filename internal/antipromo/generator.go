@@ -287,20 +287,37 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		st.Rewritten = apply(tokens, flagged)
-	}
 
-	// A rewrite can be longer than the sentence it replaced. If that takes
-	// the text over the limit, the essay is cut again.
-	essay = join(tokens[:nEssay])
-	if disc != "" {
-		disc = join(tokens[nEssay+1:])
-	}
-	if n := countWords(essay) + countWords(disc); n > g.maxWords() {
+		// flag visits tokens in order. Accept each section independently so
+		// an unusable rewrite doesn't discard good edits in the other one.
+		split := 0
+		for split < len(flagged) && flagged[split].Token < nEssay {
+			split++
+		}
+		if n := apply(tokens, flagged[split:]); n > 0 {
+			candidate := join(tokens[nEssay+1:])
+			if room := g.maxWords() - countWords(candidate); room >= minWords {
+				disc, budget = candidate, room
+				st.Rewritten += n
+			}
+		}
+		if n := apply(tokens, flagged[:split]); n > 0 {
+			if candidate := join(tokens[:nEssay]); countWords(candidate) >= minWords {
+				essay = candidate
+				st.Rewritten += n
+			}
+		}
+
+		// Either section can grow. Keep the disclaimer intact.
 		var cut int
-		essay, cut = capWords(essay, g.maxWords()-countWords(disc))
+		essay, cut = capWords(essay, budget)
 		st.Trimmed += cut
-		g.log.Printf("cut %d more words from the anti-promo text, which rewrites took to %d words", cut, n)
+		if cut > 0 {
+			g.log.Printf("cut %d more words from the anti-promo essay after rewrites", cut)
+		}
+	}
+	if n := countWords(essay); n < minWords {
+		return Result{}, fmt.Errorf("%w: %d words after rewriting", errTooShort, n)
 	}
 	text := essay
 	if disc != "" {
@@ -309,6 +326,9 @@ func (g *Generator) Generate(ctx context.Context, in Input) (Result, error) {
 
 	st.Remaining = len(g.flag(tokenize(text)))
 	st.Words = countWords(text)
+	if st.Words > g.maxWords() {
+		return Result{}, fmt.Errorf("anti-promo text exceeds the %d-word limit after rewriting (%d words)", g.maxWords(), st.Words)
+	}
 	st.Bytes = len(text)
 	st.DurationMS = time.Since(start).Milliseconds()
 

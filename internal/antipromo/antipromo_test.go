@@ -528,6 +528,64 @@ func TestGenerateCutsAgainAfterLongerRewrites(t *testing.T) {
 	}
 }
 
+func TestGenerateRejectsOversizedDisclaimerRewrites(t *testing.T) {
+	// With a 390-word limit, the original disclaimer leaves exactly 200 words.
+	disc := "<p>" + strings.Repeat("term ", 189) + "free.</p>"
+	for _, extra := range []int{10, 200, 240} {
+		ai := &fakeAI{
+			essay:   "<p>We act now. " + sentences(197) + "</p>",
+			replace: [][2]string{{"free", strings.Repeat("new ", extra) + "text"}, {"act now", "move quickly"}},
+		}
+		g := testGenerator(ai)
+		g.cfg.TargetWords, g.cfg.Disclaimer = 300, disc
+		res, err := g.Generate(context.Background(), Input{Subject: "Gardening"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(res.HTML, "\n"+disc) || !strings.Contains(res.HTML, "We move quickly.") {
+			t.Errorf("+%d words: expected the original disclaimer and the valid essay rewrite", extra)
+		}
+		if res.Stats.Words != 390 || countWords(res.HTML) != 390 || res.Stats.Trimmed != 0 ||
+			res.Stats.Rewritten != 1 || res.Stats.Remaining != 1 || len(ai.calls) != 2 {
+			t.Errorf("+%d words: stats = %+v, calls = %d", extra, res.Stats, len(ai.calls))
+		}
+	}
+}
+
+func TestGenerateRejectsShortEssayRewrite(t *testing.T) {
+	ai := &fakeAI{
+		essay:   "<p>We act now. " + sentences(197) + "</p>",
+		replace: [][2]string{{"act now", "move"}, {"free", "available"}},
+	}
+	g := testGenerator(ai)
+	g.cfg.Disclaimer = "<p>It is free.</p>"
+	res, err := g.Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.HTML != ai.essay+"\n<p>It is available.</p>" || res.Stats.Rewritten != 1 ||
+		res.Stats.Remaining != 1 || res.Stats.Words != 203 {
+		t.Errorf("expected original essay and rewritten disclaimer, got %+v", res)
+	}
+}
+
+func TestGenerateKeepsMinimumAfterSecondCut(t *testing.T) {
+	ai := &fakeAI{
+		essay:   "<p>" + sentences(190) + "</p><p>One free " + sentences(8) + "</p>",
+		replace: [][2]string{{"free", "available at no charge"}},
+	}
+	g := testGenerator(ai)
+	g.cfg.TargetWords = 300
+	g.cfg.Disclaimer = "<p>" + sentences(190) + "</p>"
+	res, err := g.Generate(context.Background(), Input{Subject: "Gardening"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stats.Words != 390 || res.Stats.Trimmed != 3 || !balanced(res.HTML) {
+		t.Errorf("expected 200 essay words plus 190 disclaimer words, got %+v", res.Stats)
+	}
+}
+
 func TestGenerateNoRoomForEssay(t *testing.T) {
 	// 130% of 300 words is 390, less than the default disclaimer alone.
 	ai := &fakeAI{essay: "<p>" + sentences(300) + "</p>"}
