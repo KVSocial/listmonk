@@ -40,8 +40,12 @@ params = ""
 # word target; fully on, it is slow and sometimes returns nothing.
 # writer_reasoning = "low"
 # rewriter_reasoning = "off"
-# About how many words the writer is asked for. A longer text is cut at the end
-# of a paragraph at 130% of this.
+# About how many words the writer is asked for. The whole hidden text, the
+# disclaimer included (about 800 words by default), is kept to 130% of this:
+# the essay gets what the disclaimer leaves (about 3,100 words at 3000) and a
+# longer essay is cut at the end of a paragraph, or of a sentence when that
+# keeps much more. If the disclaimer leaves fewer than 200 words, generation
+# fails with an error.
 # target_words = 3000
 
 # Team alerts, e.g. a scheduled campaign held back because its anti-promo text
