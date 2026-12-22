@@ -36,6 +36,10 @@ const (
 // needs an unsubscribe link.
 var scoreIgnored = []string{"unsubscribe", "unsubscribe here"}
 
+// scoreGap takes the place of the parts that are left out, such as addresses. A
+// phrase can't run across it: "order {{ .Name }} now" isn't "order now".
+const scoreGap = "\ufffc"
+
 var (
 	reTplBlock = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 	reBlank    = regexp.MustCompile(`\n\s*\n`)
@@ -106,13 +110,15 @@ func (s *Scorer) Score(subject, body string, isHTML bool) WordScore {
 	out := WordScore{Level: ScoreLow, Matches: []PhraseCount{}}
 	counts := map[string]int{}
 
-	lines := append([]string{reTplBlock.ReplaceAllString(subject, " ")}, scoreLines(body, isHTML)...)
+	lines := append([]string{reTplBlock.ReplaceAllString(subject, scoreGap)}, scoreLines(body, isHTML)...)
 	for _, l := range lines {
-		words := scoreWords(reAddress.ReplaceAllString(l, " "))
-		out.Words += len(words)
-		for _, p := range s.find(words) {
-			counts[p]++
-			out.Count++
+		for _, part := range strings.Split(reAddress.ReplaceAllString(l, scoreGap), scoreGap) {
+			words := scoreWords(part)
+			out.Words += len(words)
+			for _, p := range s.find(words) {
+				counts[p]++
+				out.Count++
+			}
 		}
 	}
 
@@ -184,7 +190,8 @@ func equalWords(a, b []string) bool {
 // scoreLines returns the visible text of a body, one string for each block of
 // text.
 func scoreLines(body string, isHTML bool) []string {
-	s := reTplBlock.ReplaceAllString(body, " ")
+	// The spaces keep it out of the name of a tag that it follows.
+	s := reTplBlock.ReplaceAllString(body, " "+scoreGap+" ")
 	if !isHTML {
 		// A single line break may only wrap a long line.
 		return reBlank.Split(s, -1)

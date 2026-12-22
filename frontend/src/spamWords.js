@@ -10,9 +10,12 @@ const HIDDEN = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'TEMPLATE', 'NOSCRIP
 // Web addresses, with or without https://, and email addresses.
 const ADDRESS = /\b(?:(?:https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\/)[^\s\p{Z}<>"']*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/giu;
 
-const blank = (s) => ' '.repeat(s.length);
+// Takes the place of the parts that are left out. A phrase can't run across it.
+const GAP = '\ufffc';
+const blank = (s) => GAP.padEnd(s.length);
 
-// Splits a line into words with their start and end positions.
+// Splits a line into words with their start and end positions. An empty word
+// marks a gap.
 export function splitWords(line) {
   // Template expressions and addresses aren't counted.
   const text = line.replace(/\{\{[\s\S]*?\}\}/g, blank).replace(ADDRESS, blank);
@@ -38,6 +41,7 @@ export function splitWords(line) {
       chars.push({ c, at, end });
     } else if (c !== '' && !/[\u200b-\u200d\u00ad\ufeff]/.test(c)) {
       flush();
+      if (c === GAP) out.push({ word: '', start: at, end });
     }
     at = end;
   });

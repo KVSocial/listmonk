@@ -48,6 +48,8 @@ func TestScore(t *testing.T) {
 		{"address, then a non-breaking space", "", "<p>https://x.com/a&nbsp;act now</p>", true, 2, []string{"act now|"}},
 		{"addresses without https", "", "www.x.com/free x.com/buy free@x.com or today.Free 24/7", false, 5, []string{"free|"}},
 		{"wrapped plain text", "", "please act\r\nnow\n \nbuy\n\nnow", false, 5, []string{"act now|", "now|"}},
+		{"phrases don't cross left out parts", "Act {{ .Name }} now", "<p>act https://x.com now, buy <b>{{ .Name }}</b> now, act a@x.com now</p>", true, 8,
+			[]string{"now|now|now|now|", "act|act|act|"}},
 		{"a < in the text", "", "<p>Orders < $50 are free</p><p>act</p>", true, 5, []string{"act|", "free|"}},
 		{"tags in plain text stay", "", "5 < 6 free > 4", false, 4, []string{"free|"}},
 		{"other scripts count as words", "", "Привет мир free", false, 3, []string{"free|"}},
