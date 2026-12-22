@@ -45,6 +45,11 @@ func TestScore(t *testing.T) {
 		{"hidden and template parts", "Hi {{ .Subscriber.Free }}", "<style>.free{}</style><!-- free --><!--[if mso]><b>free</b><![endif]-->" +
 			"{{ if\n .Free }}hello&nbsp;free{{ end }}", true, 3, []string{"free|"}},
 		{"web addresses", "", "See https://x.com/buy/now?free=1 here", false, 2, nil},
+		{"templated URL path", "", "Docs https://example.org/{{ .Subscriber.UUID }}/free", false, 1, nil},
+		{"word after templated URL", "", `<p>https://example.org/{{ .Subscriber.UUID }}/free free</p>`, true, 1, []string{"free|"}},
+		{"templated URL query", "", "<p>https://example.org/promo?user={{ .Subscriber.UUID }}&amp;trial=free&nbsp;act now</p>", true, 2, []string{"act now|"}},
+		{"templated URL between words", "", "act www.example.org/{{ .ID }}/{{ .Name }}/free now", false, 2, []string{"act|", "now|"}},
+		{"template after tag name", "", `A<b{{ if .Active }} class="x"{{ end }}>ct</b> now`, true, 2, []string{"act now|"}},
 		{"address, then a non-breaking space", "", "<p>https://x.com/a&nbsp;act now</p>", true, 2, []string{"act now|"}},
 		{"addresses without https", "", "www.x.com/free x.com/buy free@x.com or today.Free 24/7", false, 5, []string{"free|"}},
 		{"wrapped plain text", "", "please act\r\nnow\n \nbuy\n\nnow", false, 5, []string{"act now|", "now|"}},

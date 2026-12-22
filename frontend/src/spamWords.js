@@ -12,7 +12,8 @@ const ADDRESS = /\b(?:(?:https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\/)[^\s\p{Z
 
 // Takes the place of the parts that are left out. A phrase can't run across it.
 const GAP = '\ufffc';
-const blank = (s) => GAP.padEnd(s.length);
+// Preserve editor offsets without inserting spaces that would split a URL.
+const blank = (s) => GAP.repeat(s.length);
 
 // Splits a line into words with their start and end positions. An empty word
 // marks a gap.
@@ -41,7 +42,7 @@ export function splitWords(line) {
       chars.push({ c, at, end });
     } else if (c !== '' && !/[\u200b-\u200d\u00ad\ufeff]/.test(c)) {
       flush();
-      if (c === GAP) out.push({ word: '', start: at, end });
+      if (c === GAP && text[at - 1] !== GAP) out.push({ word: '', start: at, end });
     }
     at = end;
   });

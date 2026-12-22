@@ -190,12 +190,15 @@ func equalWords(a, b []string) bool {
 // scoreLines returns the visible text of a body, one string for each block of
 // text.
 func scoreLines(body string, isHTML bool) []string {
-	// The spaces keep it out of the name of a tag that it follows.
-	s := reTplBlock.ReplaceAllString(body, " "+scoreGap+" ")
 	if !isHTML {
 		// A single line break may only wrap a long line.
-		return reBlank.Split(s, -1)
+		return reBlank.Split(reTplBlock.ReplaceAllString(body, scoreGap), -1)
 	}
+
+	// Keep a template out of the tag name in <b{{ if ... }} ...>.
+	// Remove only this padding from visible text so URLs stay intact.
+	const paddedGap = " " + scoreGap + " "
+	s := reTplBlock.ReplaceAllString(body, paddedGap)
 
 	// Read only text tokens. Quoted attributes can contain '>' and text
 	// tokens are already entity-decoded. Match the editor's block boundaries.
@@ -203,7 +206,7 @@ func scoreLines(body string, isHTML bool) []string {
 	var line strings.Builder
 	flush := func() {
 		if line.Len() > 0 {
-			lines = append(lines, line.String())
+			lines = append(lines, strings.ReplaceAll(line.String(), paddedGap, scoreGap))
 			line.Reset()
 		}
 	}
