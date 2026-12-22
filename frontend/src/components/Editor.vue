@@ -58,7 +58,8 @@
     </div>
 
     <!-- wsywig //-->
-    <richtext-editor v-if="self.contentType === 'richtext'" :disabled="disabled" v-model="self.body" />
+    <richtext-editor v-if="self.contentType === 'richtext'" :disabled="disabled" v-model="self.body"
+      :highlight="highlight" />
 
     <!-- visual editor //-->
     <visual-editor v-if="self.contentType === 'visual'" :source="self.bodySource" @change="onVisualEditorChange"
@@ -107,6 +108,9 @@ export default {
     title: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
     templates: { type: Array, default: null },
+
+    // Spam phrases to highlight in the richtext editor.
+    highlight: { type: Array, default: () => [] },
 
     // value is provided by the parent component.
     // Throught the editor, `this.self` (a mutable clone of `value`) is used,
