@@ -219,8 +219,11 @@
       </b-tab-item><!-- campaign -->
 
       <b-tab-item :label="$t('campaigns.content')" icon="text" :disabled="isNew" value="content">
+        <spam-score v-if="data.id" :subject="form.subject" :body="form.content.body"
+          :content-type="form.content.contentType" @change="(words) => { spamWords = words; }" />
+
         <editor v-if="data.id" v-model="form.content" :id="data.id" :title="data.name" :disabled="!canEdit"
-          :templates="templates" :content-types="contentTypes" />
+          :templates="templates" :content-types="contentTypes" :highlight="spamWords" />
 
         <div class="columns">
           <div class="column is-6">
@@ -491,12 +494,14 @@ import CampaignPreview from '../components/CampaignPreview.vue';
 import CopyText from '../components/CopyText.vue';
 import Editor from '../components/Editor.vue';
 import ListSelector from '../components/ListSelector.vue';
+import SpamScore from '../components/SpamScore.vue';
 import Media from './Media.vue';
 
 export default Vue.extend({
   components: {
     ListSelector,
     Editor,
+    SpamScore,
     Media,
     CopyText,
     CampaignPreview,
@@ -511,6 +516,9 @@ export default Vue.extend({
         plain: this.$t('campaigns.plainText'),
         visual: this.$t('campaigns.visual'),
       }),
+
+      // Spam words found in the content, highlighted in the richtext editor.
+      spamWords: [],
 
       isNew: false,
       isEditing: false,

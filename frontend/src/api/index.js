@@ -358,6 +358,13 @@ export const getCampaignAntiPromo = async (id) => http.get(`/api/campaigns/${id}
 // Queues the (re)generation of a campaign's anti-promo text.
 export const generateCampaignAntiPromo = async (id) => http.post(`/api/campaigns/${id}/anti-promo`);
 
+// Scores a subject and body by the spam trigger words in them. Saves nothing.
+export const getSpamScore = async (data) => http.post(
+  '/api/campaigns/spam-score',
+  data,
+  { disableToast: true },
+);
+
 export const updateCampaignArchive = async (id, data) => http.put(
   `/api/campaigns/${id}/archive`,
   data,

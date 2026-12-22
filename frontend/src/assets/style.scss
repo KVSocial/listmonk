@@ -331,6 +331,51 @@ body.is-noscroll {
   height: 30vh;
 }
 
+.spam-score {
+  margin-bottom: 20px;
+
+  .spam-score-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 12px;
+  }
+
+  .spam-score-help {
+    text-decoration: underline dotted;
+    cursor: help;
+  }
+
+  // One line, so the editor stays in place while the words change.
+  .spam-score-words {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 8px;
+    // Fills the page's width without the long line widening it.
+    width: 0;
+    min-width: 100%;
+
+    a {
+      flex-shrink: 0;
+    }
+  }
+
+  .spam-score-list {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .is-open .spam-score-list {
+    white-space: normal;
+  }
+
+  .spam-score-word:not(:last-child)::after {
+    content: ", ";
+  }
+}
+
 .editor {
   margin-bottom: 30px;
 

@@ -84,6 +84,7 @@ import 'tinymce/skins/ui/oxide/skin.css';
 import 'tinymce/themes/silver';
 
 import { colors, uris } from '../constants';
+import { findRanges } from '../spamWords';
 import Media from '../views/Media.vue';
 import CodeEditor from './CodeEditor.vue';
 
@@ -104,6 +105,7 @@ const LANGS = {
 const TRACK_LINK = 'trackLink';
 const TRACK_SUFFIX = '@TrackLink';
 const EMBED_IMAGE = 'embedImage';
+const SPAM_HIGHLIGHT = 'spam-words';
 
 export default {
   components: {
@@ -118,6 +120,9 @@ export default {
       type: String,
       default: '',
     },
+
+    // Phrases to highlight.
+    highlight: { type: Array, default: () => [] },
   },
 
   data() {
@@ -152,6 +157,8 @@ export default {
           });
 
           editor.on('init', () => {
+            this.editor = editor;
+            this.highlightPhrases();
             editor.focus();
             this.onEditorDialogOpen(editor);
           });
@@ -202,6 +209,7 @@ export default {
           img.img-float-right { float: right; margin: 0 0 1em 1em; }
           a { color: ${colors.primary}; }
           table, td { border-color: #ccc;}
+          ::highlight(${SPAM_HIGHLIGHT}) { background-color: #ffe08a; color: #363636; }
         `,
 
         language: LANGS[lang] || null,
@@ -222,6 +230,17 @@ export default {
       };
 
       this.isRichtextReady = true;
+    },
+
+    // Highlights the phrases with the CSS Custom Highlight API, which marks
+    // them on screen without adding anything to the email's HTML. Browsers
+    // without it show no highlights.
+    highlightPhrases() {
+      const win = this.editor && this.editor.getWin();
+      if (!win || !win.CSS || !win.CSS.highlights) {
+        return;
+      }
+      win.CSS.highlights.set(SPAM_HIGHLIGHT, new win.Highlight(...findRanges(this.editor.getBody(), this.highlight)));
     },
 
     onEditorURLConvert(url) {
@@ -377,6 +396,12 @@ export default {
       }
 
       return out.join('\n').replace(/\n\s*\n\s*\n/g, '\n\n');
+    },
+  },
+
+  watch: {
+    highlight() {
+      this.highlightPhrases();
     },
   },
 
