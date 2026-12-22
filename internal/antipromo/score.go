@@ -1,7 +1,6 @@
 package antipromo
 
 import (
-	"html"
 	"math"
 	"regexp"
 	"sort"
@@ -9,6 +8,7 @@ import (
 	"sync"
 	"unicode"
 
+	"golang.org/x/net/html"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -37,14 +37,13 @@ const (
 var scoreIgnored = []string{"unsubscribe", "unsubscribe here"}
 
 var (
-	reComment  = regexp.MustCompile(`(?s)<!--.*?-->`)
-	reURL      = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"']+`)
 	reTplBlock = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
+	reBlank    = regexp.MustCompile(`\n\s*\n`)
 
-	// reInlineTag matches the tags that can sit inside a word or a phrase.
-	// Every other tag ends the line, so a phrase can't run from, say, a
-	// heading into the paragraph after it.
-	reInlineTag = regexp.MustCompile(`(?i)</?(a|abbr|b|bdi|bdo|big|cite|code|del|dfn|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var|wbr)(\s[^>]*)?/?>`)
+	// reAddress matches web addresses, with or without https://, and email
+	// addresses. A domain on its own needs a path, so that a missing space
+	// ("today.Get") isn't taken for one.
+	reAddress = regexp.MustCompile(`(?i)\b(?:(?:https?://|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}/)[^\s\p{Z}<>"']*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)`)
 )
 
 // WordScore is the spam word score of an email.
@@ -102,14 +101,14 @@ func NewScorer(phrases, ignored []string) *Scorer {
 }
 
 // Score scores an email. The body is HTML, or plain text if isHTML is false.
-// Template expressions and web addresses are left out.
+// Template expressions, and web and email addresses, are left out.
 func (s *Scorer) Score(subject, body string, isHTML bool) WordScore {
 	out := WordScore{Level: ScoreLow, Matches: []PhraseCount{}}
 	counts := map[string]int{}
 
 	lines := append([]string{reTplBlock.ReplaceAllString(subject, " ")}, scoreLines(body, isHTML)...)
 	for _, l := range lines {
-		words := scoreWords(reURL.ReplaceAllString(l, " "))
+		words := scoreWords(reAddress.ReplaceAllString(l, " "))
 		out.Words += len(words)
 		for _, p := range s.find(words) {
 			counts[p]++
@@ -186,16 +185,56 @@ func equalWords(a, b []string) bool {
 // text.
 func scoreLines(body string, isHTML bool) []string {
 	s := reTplBlock.ReplaceAllString(body, " ")
-	if isHTML {
-		s = reComment.ReplaceAllString(s, "")
-		s = reHiddenEls.ReplaceAllString(s, "\n")
-		// Line breaks in the source of an HTML email are only spaces.
-		s = reSpaces.ReplaceAllString(s, " ")
-		s = reInlineTag.ReplaceAllString(s, "")
-		s = reTag.ReplaceAllString(s, "\n")
-		s = html.UnescapeString(s)
+	if !isHTML {
+		// A single line break may only wrap a long line.
+		return reBlank.Split(s, -1)
 	}
-	return strings.Split(s, "\n")
+
+	// Read only text tokens. Quoted attributes can contain '>' and text
+	// tokens are already entity-decoded. Match the editor's block boundaries.
+	var lines []string
+	var line strings.Builder
+	flush := func() {
+		if line.Len() > 0 {
+			lines = append(lines, line.String())
+			line.Reset()
+		}
+	}
+
+	z := html.NewTokenizer(strings.NewReader(s))
+	hiddenDepth := 0
+	for {
+		switch kind := z.Next(); kind {
+		case html.ErrorToken: // End of the input string.
+			flush()
+			return lines
+		case html.TextToken:
+			if hiddenDepth == 0 {
+				line.Write(z.Text())
+			}
+		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			tag := string(name)
+			// Skip the metadata elements themselves. Both </head> and
+			// <body> can be omitted, and templates can be nested.
+			switch tag {
+			case "script", "style", "title", "template", "noscript":
+				if kind == html.StartTagToken {
+					hiddenDepth++
+				} else if kind == html.EndTagToken && hiddenDepth > 0 {
+					hiddenDepth--
+				}
+			case "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "del", "dfn", "em", "font",
+				"i", "ins", "kbd", "mark", "q", "s", "samp", "small", "span", "strike", "strong",
+				"sub", "sup", "tt", "u", "var", "wbr":
+				// Inline formatting can split a word or phrase.
+			default:
+				if hiddenDepth == 0 {
+					flush()
+				}
+			}
+		}
+	}
 }
 
 // scoreWords splits text into lower-case words without accents. Apostrophes

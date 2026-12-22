@@ -80,10 +80,20 @@ export default {
         if (content !== this.content) {
           return;
         }
+        if (!data || !Number.isFinite(data.score) || !LEVELS[data.level]
+          || !Number.isInteger(data.count) || !Number.isInteger(data.words) || !Array.isArray(data.matches)) {
+          throw new Error('Invalid spam score');
+        }
         this.result = data;
         this.$emit('change', data.matches.map((m) => m.phrase));
         this.$nextTick(this.measure);
-      }).catch(() => { /* Keep the last score until the next change. */ });
+      }).catch(() => {
+        // The last score isn't this content's. The next change tries again.
+        if (content === this.content) {
+          this.result = null;
+          this.$emit('change', []);
+        }
+      });
     },
   },
 

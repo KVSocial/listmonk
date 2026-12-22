@@ -5,14 +5,17 @@
 // Tags that can sit inside a phrase. Any other tag ends the line.
 const INLINE = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'BIG', 'CITE', 'CODE', 'DEL', 'DFN', 'EM', 'FONT', 'I', 'INS',
   'KBD', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRIKE', 'STRONG', 'SUB', 'SUP', 'TT', 'U', 'VAR', 'WBR']);
-const HIDDEN = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE']);
+const HIDDEN = new Set(['STYLE', 'SCRIPT', 'HEAD', 'TITLE', 'TEMPLATE', 'NOSCRIPT']);
+
+// Web addresses, with or without https://, and email addresses.
+const ADDRESS = /\b(?:(?:https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}\/)[^\s\p{Z}<>"']*|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/giu;
 
 const blank = (s) => ' '.repeat(s.length);
 
 // Splits a line into words with their start and end positions.
 export function splitWords(line) {
-  // Template expressions and web addresses aren't counted.
-  const text = line.replace(/\{\{[\s\S]*?\}\}/g, blank).replace(/\bhttps?:\/\/[^\s<>"']+/gi, blank);
+  // Template expressions and addresses aren't counted.
+  const text = line.replace(/\{\{[\s\S]*?\}\}/g, blank).replace(ADDRESS, blank);
   const out = [];
   let chars = [];
 
@@ -44,18 +47,25 @@ export function splitWords(line) {
 }
 
 // Returns the [start, end] positions of the phrases in a line. Where phrases
-// overlap, the one with the most words wins.
+// overlap, the one with the most words wins, and then the first.
 export function findPhrases(line, phrases) {
   const words = splitWords(line);
   const used = new Array(words.length).fill(false);
+  const hits = [];
   const out = [];
 
-  phrases.map((p) => p.split(' ')).sort((a, b) => b.length - a.length).forEach((p) => {
+  phrases.map((p) => p.split(' ')).forEach((p) => {
     for (let i = 0; i + p.length <= words.length; i += 1) {
-      if (p.every((w, n) => !used[i + n] && words[i + n].word === w)) {
-        used.fill(true, i, i + p.length);
-        out.push([words[i].start, words[i + p.length - 1].end]);
+      if (p.every((w, n) => words[i + n].word === w)) {
+        hits.push({ at: i, end: i + p.length });
       }
+    }
+  });
+
+  hits.sort((a, b) => (b.end - b.at) - (a.end - a.at) || a.at - b.at).forEach(({ at, end }) => {
+    if (!used.slice(at, end).includes(true)) {
+      used.fill(true, at, end);
+      out.push([words[at].start, words[end - 1].end]);
     }
   });
 
