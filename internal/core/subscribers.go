@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/jmoiron/sqlx"
@@ -14,6 +16,11 @@ import (
 	"github.com/knadh/listmonk/models"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
+)
+
+const (
+	optinThrottleTTL = 10 * time.Minute
+	optinThrottleCap = 5000
 )
 
 var (
@@ -345,7 +352,7 @@ func (c *Core) InsertSubscriber(sub models.Subscriber, listIDs []int, listUUIDs 
 	hasOptin := false
 	if !preconfirm && c.consts.SendOptinConfirmation {
 		// Send a confirmation e-mail (if there are any double opt-in lists).
-		num, err := c.h.SendOptinConfirmation(out, listIDs)
+		num, err := c.sendOptinConfirmation(out, listIDs, assertOptin)
 		if assertOptin && err != nil {
 			return out, hasOptin, err
 		}
@@ -436,7 +443,7 @@ func (c *Core) UpdateSubscriberWithLists(id int, sub models.Subscriber, listIDs 
 	hasOptin := false
 	if !preconfirm && c.consts.SendOptinConfirmation {
 		// Send a confirmation e-mail (if there are any double opt-in lists).
-		num, err := c.h.SendOptinConfirmation(out, listIDs)
+		num, err := c.sendOptinConfirmation(out, listIDs, assertOptin)
 		if assertOptin && err != nil {
 			return out, hasOptin, err
 		}
@@ -459,7 +466,7 @@ func (c *Core) BlocklistSubscribers(subIDs []int) error {
 
 // BlocklistSubscribersByQuery blocklists the given list of subscribers.
 func (c *Core) BlocklistSubscribersByQuery(searchStr, queryExp string, listIDs []int, subStatus string) error {
-	if err := c.q.ExecSubQueryTpl(searchStr, sanitizeSQLExp(queryExp), c.q.BlocklistSubscribersByQuery, listIDs, c.db, subStatus); err != nil {
+	if err := c.execSubQueryTpl(searchStr, sanitizeSQLExp(queryExp), c.q.BlocklistSubscribersByQuery, listIDs, subStatus); err != nil {
 		c.log.Printf("error blocklisting subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
 			c.i18n.Ts("subscribers.errorBlocklisting", "error", pqErrMsg(err)))
@@ -488,7 +495,7 @@ func (c *Core) DeleteSubscribers(subIDs []int, subUUIDs []string) error {
 
 // DeleteSubscribersByQuery deletes subscribers by a given arbitrary query expression.
 func (c *Core) DeleteSubscribersByQuery(searchStr, queryExp string, listIDs []int, subStatus string) error {
-	err := c.q.ExecSubQueryTpl(searchStr, sanitizeSQLExp(queryExp), c.q.DeleteSubscribersByQuery, listIDs, c.db, subStatus)
+	err := c.execSubQueryTpl(searchStr, sanitizeSQLExp(queryExp), c.q.DeleteSubscribersByQuery, listIDs, subStatus)
 	if err != nil {
 		c.log.Printf("error deleting subscribers: %v", err)
 		return echo.NewHTTPError(http.StatusInternalServerError,
@@ -629,6 +636,57 @@ func validateQueryTables(db *sqlx.DB, query string, allowedTables map[string]str
 	}
 
 	return nil
+}
+
+// execSubQueryTpl runs a bulk subscriber query (delete, blocklist, etc.) that is filtered by
+// an arbitrary expression after checking that the expression reads only the allowed tables.
+func (c *Core) execSubQueryTpl(searchStr, queryExp, baseQueryTpl string, listIDs []int, subStatus string, args ...any) error {
+	cond := "TRUE"
+	if queryExp != "" {
+		cond = queryExp
+	}
+
+	stmt := strings.ReplaceAll(c.q.QuerySubscribersTpl, "%query%", cond)
+	if err := validateQueryTables(c.db, stmt, allowedSubQueryTables, true, pq.Int64Array{}, subStatus, searchStr); err != nil {
+		return err
+	}
+
+	return c.q.ExecSubQueryTpl(searchStr, queryExp, baseQueryTpl, listIDs, c.db, subStatus, args...)
+}
+
+// sendOptinConfirmation sends an opt-in e-mail for the subscriber's unconfirmed double opt-in
+// lists. Public subscriptions are throttled so that repeated requests don't flood an inbox.
+func (c *Core) sendOptinConfirmation(sub models.Subscriber, listIDs []int, public bool) (int, error) {
+	if public {
+		var lists []struct {
+			ID     int    `json:"id"`
+			Optin  string `json:"optin"`
+			Status string `json:"subscription_status"`
+		}
+		if err := sub.Lists.Unmarshal(&lists); err != nil {
+			return 0, err
+		}
+
+		var pending []int
+		for _, l := range lists {
+			if l.Optin == models.ListOptinDouble && l.Status == models.SubscriptionStatusUnconfirmed {
+				pending = append(pending, l.ID)
+			}
+		}
+		if len(pending) == 0 {
+			return 0, nil
+		}
+
+		// The key includes the pending lists so that new subscriptions don't get throttled.
+		slices.Sort(pending)
+		key := fmt.Sprintf("%s:%v", strings.ToLower(strings.TrimSpace(sub.Email)), pending)
+		if !c.optinThrottle.Set(key) {
+			return len(pending), nil
+		}
+		listIDs = pending
+	}
+
+	return c.h.SendOptinConfirmation(sub, listIDs)
 }
 
 // getTablesFromQueryPlan parses the EXPLAIN JSON to find all "Relation Name" entries.
