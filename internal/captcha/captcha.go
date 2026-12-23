@@ -195,10 +195,9 @@ func (c *Captcha) verifyAltcha(payload string) (error, bool) {
 	}
 
 	// Disallow token reuse.
-	if _, err := tmptokens.Check(payload); err == nil {
+	if !tmptokens.Reserve(payload, 5*time.Minute) {
 		return fmt.Errorf("captcha token already used"), false
 	}
-	tmptokens.Set(payload, 5*time.Minute, nil)
 
 	return nil, true
 }
