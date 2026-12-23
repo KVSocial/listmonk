@@ -137,7 +137,8 @@ func (a *App) BounceWebhook(c echo.Context) error {
 	}
 
 	// Read the request body instead of using c.Bind() to read to save the entire raw request as meta.
-	rawReq, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20))
+	// SendGrid posts event batches of up to about 1 MB, so the limit is well above that.
+	rawReq, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, 5<<20))
 	if err != nil {
 		if _, ok := err.(*http.MaxBytesError); ok {
 			return echo.NewHTTPError(http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge))
