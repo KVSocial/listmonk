@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/knadh/listmonk/internal/auth"
 	"github.com/labstack/echo/v4"
@@ -453,4 +455,32 @@ func trustedURLsToCORSOrigins(urls []string) []string {
 	}
 
 	return out
+}
+
+// renderSandboxedHTML renders user-authored HTML with CSP sandboxing headers so that
+// scripts in it can't act on the app's origin.
+func renderSandboxedHTML(c echo.Context, body string) error {
+	c.Response().Header().Add("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox")
+	return c.HTML(http.StatusOK, body)
+}
+
+// sandboxMedia adds sandboxing headers to uploaded media. Images and PDFs render
+// inline and all other types are downloaded.
+func sandboxMedia(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		h := c.Response().Header()
+		h.Set("Content-Security-Policy", "sandbox")
+		h.Set("X-Content-Type-Options", "nosniff")
+
+		c.Response().Before(func() {
+			typ, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
+			if strings.HasPrefix(typ, "image/") || typ == "application/pdf" {
+				h.Set("Content-Disposition", "inline")
+			} else {
+				h.Set("Content-Disposition", "attachment")
+			}
+		})
+
+		return next(c)
+	}
 }
