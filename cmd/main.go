@@ -28,6 +28,7 @@ import (
 	"github.com/knadh/listmonk/internal/media"
 	"github.com/knadh/listmonk/internal/messenger/email"
 	"github.com/knadh/listmonk/internal/subimporter"
+	"github.com/knadh/listmonk/internal/throttle"
 	"github.com/knadh/listmonk/models"
 	"github.com/knadh/paginator"
 	"github.com/knadh/stuffbin"
@@ -49,6 +50,7 @@ type App struct {
 	media      media.Store
 	bounce     *bounce.Manager
 	captcha    *captcha.Captcha
+	throttle   *throttle.Throttle
 	i18n       *i18n.I18n
 	pg         *paginator.Paginator
 	events     *events.Events
@@ -283,6 +285,7 @@ func main() {
 		media:      media,
 		bounce:     bounce,
 		captcha:    initCaptcha(),
+		throttle:   throttle.New(10*time.Minute, 5000),
 		i18n:       i18n,
 		log:        lo,
 		events:     evStream,
